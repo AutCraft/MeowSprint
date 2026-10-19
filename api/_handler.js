@@ -1,0 +1,1047 @@
+const DONE_STATES = new Set(['Done', 'Closed', 'Resolved', 'Completed']);
+
+function toLocalDayKey(dateInput) {
+  if (!dateInput) return null;
+  const d = new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d);
+  const y = parts.find((p) => p.type === 'year')?.value;
+  const m = parts.find((p) => p.type === 'month')?.value;
+  const day = parts.find((p) => p.type === 'day')?.value;
+  return y && m && day ? `${y}-${m}-${day}` : null;
+}
+
+function diffDaysBetweenKeys(laterKey, earlierKey) {
+  if (!laterKey || !earlierKey) return 0;
+  const d1 = new Date(`${laterKey}T00:00:00Z`);
+  const d2 = new Date(`${earlierKey}T00:00:00Z`);
+  return Math.round((d1.getTime() - d2.getTime()) / 86400000);
+}
+
+function formatYyyyMmDdToIsoDate(yyyymmdd) {
+  if (!yyyymmdd || yyyymmdd.length < 8) return null;
+  return `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}`;
+}
+
+// Cache MyHora holidays in memory
+let cachedHolidaysPromise = null;
+
+async function fetchPublicHolidays() {
+  if (cachedHolidaysPromise) return cachedHolidaysPromise;
+
+  cachedHolidaysPromise = (async () => {
+    try {
+      const [thaiRaw, chineseRaw] = await Promise.all([
+        fetch('https://myhora.com/calendar/ical/holiday.aspx?latest.json').then(
+          (r) => r.text()
+        ),
+        fetch(
+          'https://myhora.com/calendar/ical/chinese-buddha.aspx?latest.json'
+        ).then((r) => r.text()),
+      ]);
+
+      // Fix MyHora missing comma between VEVENT objects
+      const thaiJson = JSON.parse(thaiRaw.replace(/\}\s*\{/g, '},{'));
+      const chineseJson = JSON.parse(chineseRaw.replace(/\}\s*\{/g, '},{'));
+
+      const thaiEvents = thaiJson?.VCALENDAR?.[0]?.VEVENT || [];
+      const chineseEvents = chineseJson?.VCALENDAR?.[0]?.VEVENT || [];
+
+      const holidayMap = new Map();
+
+      // 1. All Thai official holidays from holiday.aspx
+      for (const ev of thaiEvents) {
+        const dateKey = formatYyyyMmDdToIsoDate(ev['DTSTART;VALUE=DATE']);
+        if (dateKey && ev.SUMMARY) {
+          holidayMap.set(dateKey, {
+            date: dateKey,
+            start: `${dateKey}T00:00:00Z`,
+            end: `${dateKey}T00:00:00Z`,
+            name: ev.SUMMARY.trim(),
+            type: 'thai-holiday',
+          });
+        }
+      }
+
+      // 2. Filter Chinese calendar specifically for วันตรุษจีน
+      for (const ev of chineseEvents) {
+        const summary = ev.SUMMARY || '';
+        if (summary.includes('ตรุษจีน')) {
+          const dateKey = formatYyyyMmDdToIsoDate(ev['DTSTART;VALUE=DATE']);
+          if (dateKey) {
+            holidayMap.set(dateKey, {
+              date: dateKey,
+              start: `${dateKey}T00:00:00Z`,
+              end: `${dateKey}T00:00:00Z`,
+              name: 'วันตรุษจีน',
+              type: 'chinese-new-year',
+            });
+          }
+        }
+      }
+
+      return Array.from(holidayMap.values()).sort((a, b) =>
+        a.date.localeCompare(b.date)
+      );
+    } catch (err) {
+      console.error('Failed to fetch MyHora holidays:', err.message);
+      return [];
+    }
+  })();
+
+  return cachedHolidaysPromise;
+}
+
+function createAdoRequestHelpers({ org, project, pat }) {
+  const authHeader = 'Basic ' + Buffer.from(':' + pat).toString('base64');
+
+  const adoFetch = async (url, options = {}) => {
+    const res = await fetch(url, {
+      ...options,
+      headers: {
+        Authorization: authHeader,
+        'Content-Type': 'application/json',
+        ...(options.headers || {}),
+      },
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      if (res.status === 401 || res.status === 203 || res.status === 403) {
+        throw new Error(
+          `ไม่สามารถยืนยันตัวตนกับ Azure DevOps ได้ (${res.status}) กรุณาตรวจสอบ Organization, Project หรือ Personal Access Token (PAT)`
+        );
+      }
+      if (res.status === 404) {
+        throw new Error(
+          `ไม่พบข้อมูล Organization "${org}" หรือ Project "${project}" บน Azure DevOps (404)`
+        );
+      }
+      throw new Error(`Azure DevOps API error (${res.status}): ${text}`);
+    }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error(
+        'ไม่สามารถเข้าถึง Azure DevOps ได้ กรุณาตรวจสอบ Personal Access Token (PAT) หรือชื่อ Organization'
+      );
+    }
+    return res.json();
+  };
+
+  // Fetch work items in chunks of 200
+  const fetchWorkItemsByIds = async (ids) => {
+    if (!ids || ids.length === 0) return [];
+    const uniqueIds = [...new Set(ids)];
+    const chunks = [];
+    for (let i = 0; i < uniqueIds.length; i += 200) {
+      chunks.push(uniqueIds.slice(i, i + 200));
+    }
+    const results = await Promise.all(
+      chunks.map(async (chunk) => {
+        const url = `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/wit/workitems?ids=${chunk.join(',')}&$expand=all&api-version=7.1`;
+        const data = await adoFetch(url);
+        return data.value || [];
+      })
+    );
+    return results.flat();
+  };
+
+  const mapWorkItem = (item) => {
+    const f = item.fields || {};
+    const assigned = f['System.AssignedTo'];
+    const state = f['System.State'] || 'Unknown';
+    const isDone = DONE_STATES.has(state);
+
+    const plannedEffort =
+      Number(
+        f['Microsoft.VSTS.Scheduling.Effort'] ??
+          f['Microsoft.VSTS.Scheduling.StoryPoints'] ??
+          f['Microsoft.VSTS.Scheduling.OriginalEstimate'] ??
+          0
+      ) || 0;
+    const actualEffort =
+      Number(
+        f['Custom.ActualEffort'] ??
+          f['Microsoft.VSTS.Scheduling.CompletedWork'] ??
+          0
+      ) || 0;
+    const remainingWork =
+      Number(f['Microsoft.VSTS.Scheduling.RemainingWork'] ?? 0) || 0;
+
+    let customStartDate =
+      f['Custom.StartDate'] ||
+      f['Custom.PlanStartDate'] ||
+      f['Custom.PlannedStartDate'] ||
+      f['Custom.Start_Date'] ||
+      null;
+    let customEndDate =
+      f['Custom.FinishDate'] ||
+      f['Custom.DueDate'] ||
+      f['Custom.EndDate'] ||
+      f['Custom.TargetDate'] ||
+      f['Custom.PlanEndDate'] ||
+      f['Custom.PlannedEndDate'] ||
+      f['Custom.End_Date'] ||
+      null;
+
+    if (!customStartDate || !customEndDate) {
+      for (const [k, v] of Object.entries(f)) {
+        if (!v || typeof v !== 'string') continue;
+        if (!customStartDate && /^Custom\..*(StartDate|Start_Date)$/i.test(k)) {
+          customStartDate = v;
+        }
+        if (
+          !customEndDate &&
+          /^Custom\..*(DueDate|FinishDate|EndDate|TargetDate|Due_Date|Finish_Date|End_Date)$/i.test(
+            k
+          )
+        ) {
+          customEndDate = v;
+        }
+      }
+    }
+
+    const rawStartDate =
+      f['Microsoft.VSTS.Scheduling.StartDate'] || customStartDate || null;
+    const rawFinishDate =
+      f['Microsoft.VSTS.Scheduling.FinishDate'] || customEndDate || null;
+    const rawDueDate = f['Microsoft.VSTS.Scheduling.DueDate'] || null;
+    const rawTargetDate = f['Microsoft.VSTS.Scheduling.TargetDate'] || null;
+    const activatedDate = f['Microsoft.VSTS.Common.ActivatedDate'] || null;
+    const closedDate = f['Microsoft.VSTS.Common.ClosedDate'] || null;
+    const stateChangeDate = f['Microsoft.VSTS.Common.StateChangeDate'] || null;
+
+    const explicitStartCandidates = [rawStartDate, customStartDate]
+      .map(toLocalDayKey)
+      .filter(Boolean)
+      .sort();
+    const explicitEndCandidates = [
+      rawDueDate,
+      rawFinishDate,
+      rawTargetDate,
+      customEndDate,
+    ]
+      .map(toLocalDayKey)
+      .filter(Boolean)
+      .sort();
+
+    const explicitStartDayKey = explicitStartCandidates[0] || null;
+    const explicitDueDayKey =
+      explicitEndCandidates[explicitEndCandidates.length - 1] || null;
+    const activatedDayKey = toLocalDayKey(activatedDate);
+    const closedDayKey = toLocalDayKey(
+      closedDate || (isDone ? stateChangeDate : null)
+    );
+    const todayDayKey = toLocalDayKey(new Date());
+
+    const effectiveStartDate =
+      rawStartDate ||
+      activatedDate ||
+      rawDueDate ||
+      rawFinishDate ||
+      rawTargetDate ||
+      null;
+    const effectiveDueDate =
+      rawDueDate ||
+      rawFinishDate ||
+      rawTargetDate ||
+      customEndDate ||
+      closedDate ||
+      rawStartDate ||
+      null;
+
+    let startDayKey =
+      explicitStartDayKey ||
+      activatedDayKey ||
+      explicitDueDayKey ||
+      closedDayKey ||
+      null;
+    if (
+      activatedDayKey &&
+      startDayKey &&
+      explicitDueDayKey &&
+      startDayKey === explicitDueDayKey &&
+      activatedDayKey < startDayKey
+    ) {
+      startDayKey = activatedDayKey;
+    }
+
+    const dueDayKey =
+      explicitDueDayKey || closedDayKey || explicitStartDayKey || null;
+
+    let delayDays = 0;
+    let delayStatus = 'no-date';
+
+    const delayRefDueKey = explicitDueDayKey || dueDayKey;
+    if (assigned && delayRefDueKey && state !== 'Removed') {
+      if (!isDone) {
+        const diff = diffDaysBetweenKeys(todayDayKey, delayRefDueKey);
+        delayDays = diff;
+        if (diff > 0) {
+          delayStatus = 'overdue';
+        } else if (diff === 0) {
+          delayStatus = 'due-today';
+        } else {
+          delayStatus = 'on-track';
+        }
+      } else {
+        const endRefKey = closedDayKey || todayDayKey;
+        const diff = diffDaysBetweenKeys(endRefKey, delayRefDueKey);
+        if (diff > 0) {
+          delayDays = diff;
+          delayStatus = 'completed-late';
+        } else {
+          delayDays = 0;
+          delayStatus = 'completed-ontime';
+        }
+      }
+    }
+
+    const rawWorkItemType = String(f['System.WorkItemType'] || 'Unknown').trim();
+    const normalizedWorkItemType = rawWorkItemType.toLowerCase().includes('bug')
+      ? 'Bug'
+      : rawWorkItemType;
+
+    let parentId = null;
+    if (f['System.Parent']) {
+      parentId = Number(f['System.Parent']) || null;
+    }
+    if (!parentId && f['System.ParentWorkItemId']) {
+      parentId = Number(f['System.ParentWorkItemId']) || null;
+    }
+    if (!parentId && f['Custom.Parent']) {
+      parentId = Number(f['Custom.Parent']) || null;
+    }
+    if (!parentId && f['Custom.ParentId']) {
+      parentId = Number(f['Custom.ParentId']) || null;
+    }
+    if (!parentId && f['Custom.PBI']) {
+      parentId = Number(f['Custom.PBI']) || null;
+    }
+    if (!parentId && f['Custom.PBI_ID']) {
+      parentId = Number(f['Custom.PBI_ID']) || null;
+    }
+    if (!parentId) {
+      for (const [k, v] of Object.entries(f)) {
+        if (!v) continue;
+        if (
+          /^(System|Custom|Microsoft\.VSTS)\..*(Parent|ParentId|Parent_Id|ParentWorkItemId)$/i.test(
+            k
+          )
+        ) {
+          const num = Number(v);
+          if (num && num > 0) {
+            parentId = num;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!parentId && Array.isArray(item.relations)) {
+      for (const rel of item.relations) {
+        const isParentRel =
+          rel.rel === 'System.LinkTypes.Hierarchy-Reverse' ||
+          rel.attributes?.name === 'Parent' ||
+          rel.attributes?.name?.toLowerCase() === 'parent';
+        if (isParentRel && rel.url) {
+          const m = rel.url.match(/workItems\/(\d+)$/i);
+          if (m) {
+            const num = Number(m[1]);
+            if (num && num > 0) {
+              parentId = num;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      id: item.id,
+      title: f['System.Title'] || '(No Title)',
+      type: normalizedWorkItemType,
+      rawType: rawWorkItemType,
+      state,
+      reason: f['System.Reason'] || '',
+      boardColumn: f['System.BoardColumn'] || '',
+      areaPath: f['System.AreaPath'] || '',
+      iterationPath: f['System.IterationPath'] || '',
+      parentId,
+      priority: f['Microsoft.VSTS.Common.Priority'] ?? null,
+      tags: f['System.Tags']
+        ? f['System.Tags']
+            .split(';')
+            .map((t) => t.trim())
+            .filter(Boolean)
+        : [],
+      assignedTo: assigned
+        ? {
+            name: assigned.displayName,
+            email: assigned.uniqueName || '',
+            avatar: assigned.imageUrl || '',
+          }
+        : null,
+      plannedEffort,
+      actualEffort,
+      remainingWork,
+      createdDate: f['System.CreatedDate'] || null,
+      changedDate: f['System.ChangedDate'] || null,
+      activatedDate,
+      closedDate,
+      startDate: effectiveStartDate,
+      finishDate: rawFinishDate,
+      dueDate: effectiveDueDate,
+      rawStartDate,
+      rawFinishDate,
+      rawDueDate,
+      rawTargetDate,
+      explicitStartDayKey,
+      explicitDueDayKey,
+      activatedDayKey,
+      startDayKey,
+      dueDayKey,
+      closedDayKey,
+      delayDays,
+      delayStatus,
+      pbiValidatorStatus: f['Custom.PBIValidatorStatus'] || null,
+      testResult: f['Custom.Testresult'] || null,
+      testType: f['Custom.Test_type'] || null,
+      webUrl: `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_workitems/edit/${item.id}`,
+    };
+  };
+
+  return { adoFetch, fetchWorkItemsByIds, mapWorkItem };
+}
+
+function sendJson(res, statusCode, data) {
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Content-Type, x-ado-org, x-ado-project, x-ado-pat'
+  );
+  res.end(JSON.stringify(data));
+}
+
+export async function handleApiRequest(req, res) {
+  // Handle CORS preflight
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, x-ado-org, x-ado-project, x-ado-pat'
+    );
+    res.end();
+    return;
+  }
+
+  const parsedUrl = new URL(req.url, 'http://localhost');
+  const pathname = parsedUrl.pathname;
+
+  // Normalize route name regardless of whether called via /api/xyz or /xyz
+  const route = pathname.replace(/^\/api/, '').replace(/\/$/, '') || '/';
+
+  const getParam = (name) =>
+    req.query?.[name] || parsedUrl.searchParams.get(name) || '';
+
+  const rawOrg =
+    req.headers['x-ado-org'] ||
+    getParam('org') ||
+    process.env.AZURE_DEVOPS_ORG ||
+    '';
+  const rawProject =
+    req.headers['x-ado-project'] ||
+    getParam('project') ||
+    process.env.AZURE_DEVOPS_PROJECT ||
+    '';
+  const pat = String(
+    req.headers['x-ado-pat'] ||
+      getParam('pat') ||
+      process.env.AZURE_DEVOPS_PAT ||
+      ''
+  ).trim();
+
+  let org = '';
+  let project = '';
+  try {
+    org = decodeURIComponent(String(rawOrg)).trim();
+    project = decodeURIComponent(String(rawProject)).trim();
+  } catch {
+    org = String(rawOrg).trim();
+    project = String(rawProject).trim();
+  }
+
+  if (!org || !project || !pat) {
+    sendJson(res, 401, {
+      error:
+        'กรุณาเข้าสู่ระบบด้วย Organization, Project และ Personal Access Token (PAT)',
+    });
+    return;
+  }
+
+  const { adoFetch, fetchWorkItemsByIds, mapWorkItem } =
+    createAdoRequestHelpers({ org, project, pat });
+
+  try {
+    if (route === '/config') {
+      sendJson(res, 200, { org, project });
+      return;
+    }
+
+    if (route === '/teams') {
+      const data = await adoFetch(
+        `https://dev.azure.com/${encodeURIComponent(org)}/_apis/projects/${encodeURIComponent(project)}/teams?$top=100&api-version=7.1`
+      );
+      const teams = (data.value || []).sort((a, b) =>
+        a.name.localeCompare(b.name)
+      );
+      sendJson(res, 200, { teams });
+      return;
+    }
+
+    if (route === '/iterations') {
+      const team = getParam('team');
+      if (!team) {
+        sendJson(res, 400, { error: 'Missing team parameter' });
+        return;
+      }
+      const [iterData, fieldData] = await Promise.all([
+        adoFetch(
+          `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(team)}/_apis/work/teamsettings/iterations?api-version=7.1`
+        ),
+        adoFetch(
+          `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(team)}/_apis/work/teamsettings/teamfieldvalues?api-version=7.1`
+        ).catch(() => ({ values: [] })),
+      ]);
+
+      const iterations = (iterData.value || []).map((it) => ({
+        id: it.id,
+        name: it.name,
+        path: it.path,
+        startDate: it.attributes?.startDate || null,
+        finishDate: it.attributes?.finishDate || null,
+        timeFrame: it.attributes?.timeFrame || 'unknown',
+      }));
+
+      sendJson(res, 200, {
+        iterations,
+        areaPaths: fieldData.values || [],
+        defaultAreaPath: fieldData.defaultValue || '',
+      });
+      return;
+    }
+
+    if (route === '/sprint-items') {
+      const team = getParam('team');
+      const iterationPath = getParam('iterationPath');
+      const iterationId = getParam('iterationId');
+      const filterByTeamArea = getParam('filterByTeamArea') !== 'false';
+
+      if (!iterationPath) {
+        sendJson(res, 400, { error: 'Missing iterationPath parameter' });
+        return;
+      }
+
+      let areaClause = '';
+      let areaPaths = [];
+      if (team && filterByTeamArea) {
+        const fieldData = await adoFetch(
+          `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(team)}/_apis/work/teamsettings/teamfieldvalues?api-version=7.1`
+        ).catch(() => ({ values: [] }));
+        areaPaths = fieldData.values || [];
+        if (areaPaths.length > 0) {
+          const clauses = areaPaths.map((ap) => {
+            const escaped = ap.value.replace(/'/g, "''");
+            const op = ap.includeChildren ? 'UNDER' : '=';
+            return `[System.AreaPath] ${op} '${escaped}'`;
+          });
+          areaClause = ` AND (${clauses.join(' OR ')})`;
+        }
+      }
+
+      const escapedIter = iterationPath.replace(/'/g, "''");
+      const wiqlQuery = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.IterationPath] UNDER '${escapedIter}'${areaClause} ORDER BY [Microsoft.VSTS.Common.BacklogPriority] ASC, [System.Id] ASC`;
+
+      const [wiqlData, capData, daysOffData, publicHolidays] =
+        await Promise.all([
+          adoFetch(
+            `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/wit/wiql?api-version=7.1`,
+            {
+              method: 'POST',
+              body: JSON.stringify({ query: wiqlQuery }),
+            }
+          ),
+          team && iterationId
+            ? adoFetch(
+                `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(team)}/_apis/work/teamsettings/iterations/${encodeURIComponent(iterationId)}/capacities?api-version=7.1`
+              ).catch(() => ({ teamMembers: [] }))
+            : Promise.resolve({ teamMembers: [] }),
+          team && iterationId
+            ? adoFetch(
+                `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(team)}/_apis/work/teamsettings/iterations/${encodeURIComponent(iterationId)}/teamdaysoff?api-version=7.1`
+              ).catch(() => ({ daysOff: [] }))
+            : Promise.resolve({ daysOff: [] }),
+          fetchPublicHolidays(),
+        ]);
+
+      const workItemIds = (wiqlData.workItems || []).map((w) => w.id);
+      const rawItems = await fetchWorkItemsByIds(workItemIds);
+      const items = rawItems.map(mapWorkItem);
+
+      // Cross-reference any child links defined on parent items (Hierarchy-Forward)
+      const childToParentMap = new Map();
+      for (const raw of rawItems) {
+        if (Array.isArray(raw.relations)) {
+          for (const rel of raw.relations) {
+            const isChildRel =
+              rel.rel === 'System.LinkTypes.Hierarchy-Forward' ||
+              rel.attributes?.name === 'Child' ||
+              rel.attributes?.name?.toLowerCase() === 'child';
+            if (isChildRel && rel.url) {
+              const m = rel.url.match(/workItems\/(\d+)$/i);
+              if (m) {
+                const childId = Number(m[1]);
+                if (childId && !childToParentMap.has(childId)) {
+                  childToParentMap.set(childId, raw.id);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      for (const it of items) {
+        if (!it.parentId && childToParentMap.has(it.id)) {
+          it.parentId = childToParentMap.get(it.id);
+        }
+      }
+
+      // Also fetch any missing Parent items
+      const itemIdSet = new Set(items.map((i) => i.id));
+      const missingParentIds = [
+        ...new Set(
+          items
+            .map((i) => i.parentId)
+            .filter((pid) => pid && !itemIdSet.has(pid))
+        ),
+      ];
+      const rawExternalParents =
+        await fetchWorkItemsByIds(missingParentIds);
+      const externalParents = rawExternalParents.map(mapWorkItem);
+
+      const capacities = (capData.teamMembers || []).map((tm) => {
+        const capacityPerDay = (tm.activities || []).reduce(
+          (sum, a) => sum + (Number(a.capacityPerDay) || 0),
+          0
+        );
+        const activities = (tm.activities || [])
+          .map((a) => a.name)
+          .filter(Boolean);
+        return {
+          id: tm.teamMember?.id || '',
+          name: tm.teamMember?.displayName || 'Unknown',
+          email: tm.teamMember?.uniqueName || '',
+          avatar: tm.teamMember?.imageUrl || '',
+          capacityPerDay,
+          activities,
+          daysOff: tm.daysOff || [],
+        };
+      });
+
+      // Merge Azure DevOps teamDaysOff + MyHora Thai Holidays + Chinese New Year
+      const mergedTeamDaysOff = [
+        ...(daysOffData.daysOff || []),
+        ...publicHolidays.map((h) => ({
+          start: h.start,
+          end: h.end,
+          name: h.name,
+          type: h.type,
+        })),
+      ];
+
+      sendJson(res, 200, {
+        team,
+        iterationPath,
+        iterationId,
+        areaPaths,
+        totalCount: items.length,
+        items,
+        externalParents,
+        capacities,
+        teamDaysOff: mergedTeamDaysOff,
+        publicHolidays,
+      });
+      return;
+    }
+
+    if (route === '/pull-requests') {
+      const team = getParam('team');
+      const status = getParam('status') || 'active';
+      const scope = getParam('scope') || 'team'; // 'team' | 'all'
+      const extraMembersParam = getParam('extraMembers');
+      const extraMemberNames = extraMembersParam
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+
+      const [projData, teamMembersData, prsData] = await Promise.all([
+        adoFetch(
+          `https://dev.azure.com/${encodeURIComponent(org)}/_apis/projects/${encodeURIComponent(project)}?api-version=7.1`
+        ),
+        team
+          ? adoFetch(
+              `https://dev.azure.com/${encodeURIComponent(org)}/_apis/projects/${encodeURIComponent(project)}/teams/${encodeURIComponent(team)}/members?api-version=7.1`
+            ).catch(() => ({ value: [] }))
+          : Promise.resolve({ value: [] }),
+        adoFetch(
+          `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/git/pullrequests?searchCriteria.status=${encodeURIComponent(status)}&$top=100&api-version=7.1`
+        ),
+      ]);
+
+      const projectId = projData.id;
+      const teamMembers = (teamMembersData.value || []).map((m) => ({
+        id: m.identity?.id || '',
+        name: m.identity?.displayName || '',
+        email: m.identity?.uniqueName || '',
+        avatar: m.identity?.imageUrl || '',
+      }));
+
+      const teamMemberIds = new Set(
+        teamMembers.map((m) => m.id).filter(Boolean)
+      );
+      const teamMemberNamesLower = new Set([
+        ...teamMembers.map((m) => m.name.toLowerCase()).filter(Boolean),
+        ...extraMemberNames,
+      ]);
+
+      const isInTeam = (identity) => {
+        if (!identity) return false;
+        if (identity.id && teamMemberIds.has(identity.id)) return true;
+        const nameLower = (identity.displayName || '').toLowerCase();
+        return Boolean(nameLower && teamMemberNamesLower.has(nameLower));
+      };
+
+      const allPrs = prsData.value || [];
+      const filteredPrs =
+        scope === 'all' || !team
+          ? allPrs.slice(0, 35)
+          : allPrs
+              .filter(
+                (pr) =>
+                  isInTeam(pr.createdBy) ||
+                  (pr.reviewers || []).some((r) => isInTeam(r))
+              )
+              .slice(0, 35);
+
+      // Fetch Policy Evaluations, PR Statuses, and Work Item refs for each PR in parallel
+      const prDetailsList = await Promise.all(
+        filteredPrs.map(async (pr) => {
+          const artifactId = `vstfs:///CodeReview/CodeReviewId/${projectId}/${pr.pullRequestId}`;
+          const repoId = pr.repository?.id;
+          const [policiesData, statusesData, wiRefsData] =
+            await Promise.all([
+              projectId
+                ? adoFetch(
+                    `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/policy/evaluations?artifactId=${encodeURIComponent(artifactId)}&api-version=7.1-preview.1`
+                  ).catch(() => ({ value: [] }))
+                : Promise.resolve({ value: [] }),
+              repoId
+                ? adoFetch(
+                    `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(repoId)}/pullRequests/${pr.pullRequestId}/statuses?api-version=7.1`
+                  ).catch(() => ({ value: [] }))
+                : Promise.resolve({ value: [] }),
+              repoId
+                ? adoFetch(
+                    `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(repoId)}/pullRequests/${pr.pullRequestId}/workitems?api-version=7.1`
+                  ).catch(() => ({ value: [] }))
+                : Promise.resolve({ value: [] }),
+            ]);
+
+          return {
+            pr,
+            policies: policiesData.value || [],
+            statuses: statusesData.value || [],
+            workItemRefs: wiRefsData.value || [],
+          };
+        })
+      );
+
+      // Collect all buildIds and workItemIds to batch fetch
+      const allBuildIds = new Set();
+      const allWorkItemIds = new Set();
+      for (const entry of prDetailsList) {
+        for (const pol of entry.policies) {
+          if (pol.context?.buildId) {
+            allBuildIds.add(pol.context.buildId);
+          }
+        }
+        for (const wi of entry.workItemRefs) {
+          if (wi.id) allWorkItemIds.add(Number(wi.id));
+        }
+      }
+
+      const [buildsRes, linkedRawWorkItems] = await Promise.all([
+        allBuildIds.size > 0
+          ? adoFetch(
+              `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/build/builds?buildIds=${[...allBuildIds].join(',')}&api-version=7.1`
+            ).catch(() => ({ value: [] }))
+          : Promise.resolve({ value: [] }),
+        allWorkItemIds.size > 0
+          ? fetchWorkItemsByIds([...allWorkItemIds]).catch(() => [])
+          : Promise.resolve([]),
+      ]);
+
+      const buildMap = new Map();
+      for (const b of buildsRes.value || []) {
+        buildMap.set(b.id, {
+          id: b.id,
+          buildNumber: b.buildNumber || '',
+          status: b.status || '',
+          result: b.result || '',
+          definitionName: b.definition?.name || '',
+          startTime: b.startTime || null,
+          finishTime: b.finishTime || null,
+          webUrl:
+            b._links?.web?.href ||
+            `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_build/results?buildId=${b.id}`,
+        });
+      }
+
+      const workItemMap = new Map();
+      for (const rawWi of linkedRawWorkItems) {
+        const mapped = mapWorkItem(rawWi);
+        workItemMap.set(String(mapped.id), {
+          id: mapped.id,
+          title: mapped.title,
+          type: mapped.type,
+          state: mapped.state,
+          webUrl: mapped.webUrl,
+        });
+      }
+
+      const pullRequests = prDetailsList.map(
+        ({ pr, policies, statuses, workItemRefs }) => {
+          const repoName = pr.repository?.name || '';
+          const webUrl = `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repoName)}/pullrequest/${pr.pullRequestId}`;
+
+          const reviewers = (pr.reviewers || []).map((r) => {
+            const vote = Number(r.vote || 0);
+            let voteStatus = 'pending';
+            if (vote === 10) voteStatus = 'approved';
+            else if (vote === 5) voteStatus = 'approved-suggestions';
+            else if (vote === -5) voteStatus = 'waiting-for-author';
+            else if (vote === -10) voteStatus = 'rejected';
+
+            return {
+              id: r.id,
+              name: r.displayName || 'Unknown',
+              email: r.uniqueName || '',
+              avatar: r.imageUrl || '',
+              vote,
+              voteStatus,
+              isRequired: Boolean(r.isRequired),
+              isContainer: Boolean(r.isContainer),
+              isTeamMember: isInTeam(r),
+            };
+          });
+
+          const minReviewersPolicy = policies.find(
+            (p) =>
+              p.configuration?.type?.displayName ===
+              'Minimum number of reviewers'
+          );
+          const minimumApproverCount =
+            minReviewersPolicy?.configuration?.settings
+              ?.minimumApproverCount ||
+            reviewers.filter((r) => r.isRequired).length ||
+            1;
+
+          const approvedReviewers = reviewers.filter((r) => r.vote > 0);
+          const rejectedReviewers = reviewers.filter((r) => r.vote < 0);
+          const pendingReviewers = reviewers.filter((r) => r.vote === 0);
+          const requiredPendingReviewers = pendingReviewers.filter(
+            (r) => r.isRequired
+          );
+
+          const pipelines = [];
+          for (const pol of policies) {
+            const pType = pol.configuration?.type?.displayName || '';
+            if (pType === 'Build') {
+              const buildId = pol.context?.buildId || null;
+              const buildObj = buildId ? buildMap.get(buildId) : null;
+              const isExpired = Boolean(pol.context?.isExpired);
+              const polStatus = pol.status || 'queued';
+
+              let state = 'queued';
+              if (
+                polStatus === 'rejected' ||
+                polStatus === 'broken' ||
+                buildObj?.result === 'failed' ||
+                buildObj?.result === 'canceled'
+              ) {
+                state = 'failed';
+              } else if (
+                buildObj?.status === 'inProgress' ||
+                polStatus === 'running'
+              ) {
+                state = 'running';
+              } else if (isExpired) {
+                state = 'expired';
+              } else if (
+                polStatus === 'approved' ||
+                buildObj?.result === 'succeeded'
+              ) {
+                state = 'passed';
+              }
+
+              pipelines.push({
+                id: pol.evaluationId || `build-${buildId || Math.random()}`,
+                name:
+                  pol.context?.buildDefinitionName ||
+                  buildObj?.definitionName ||
+                  'PR Build Pipeline',
+                type: 'build-policy',
+                state,
+                policyStatus: polStatus,
+                isBlocking: Boolean(pol.configuration?.isBlocking),
+                isExpired,
+                buildId,
+                buildNumber: buildObj?.buildNumber || null,
+                buildResult: buildObj?.result || null,
+                buildStatus: buildObj?.status || null,
+                startTime:
+                  buildObj?.startTime ||
+                  pol.context?.buildStartedUtc ||
+                  null,
+                finishTime: buildObj?.finishTime || null,
+                webUrl:
+                  buildObj?.webUrl ||
+                  (buildId
+                    ? `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_build/results?buildId=${buildId}`
+                    : webUrl),
+              });
+            }
+          }
+
+          const latestStatusByKey = new Map();
+          for (const st of statuses) {
+            const key = `${st.context?.genre || ''}/${st.context?.name || 'status'}`;
+            const prev = latestStatusByKey.get(key);
+            if (!prev || (st.id || 0) >= (prev.id || 0)) {
+              latestStatusByKey.set(key, st);
+            }
+          }
+
+          for (const st of latestStatusByKey.values()) {
+            const rawState = (st.state || 'pending').toLowerCase();
+            let state = 'running';
+            if (rawState === 'succeeded') state = 'passed';
+            else if (rawState === 'failed' || rawState === 'error')
+              state = 'failed';
+
+            pipelines.push({
+              id: `status-${st.id}`,
+              name: st.context?.genre
+                ? `${st.context.genre} · ${st.context?.name || 'check'}`
+                : st.context?.name || 'Status Check',
+              type: 'status-check',
+              state,
+              description: st.description || '',
+              updatedDate: st.updatedDate || st.creationDate || null,
+              webUrl: st.targetUrl || webUrl,
+            });
+          }
+
+          let pipelineHealth = 'none';
+          if (pipelines.some((p) => p.state === 'failed')) {
+            pipelineHealth = 'failed';
+          } else if (
+            pipelines.some(
+              (p) => p.state === 'running' || p.state === 'queued'
+            )
+          ) {
+            pipelineHealth = 'running';
+          } else if (pipelines.some((p) => p.state === 'expired')) {
+            pipelineHealth = 'expired';
+          } else if (pipelines.length > 0) {
+            pipelineHealth = 'passed';
+          }
+
+          const linkedWorkItems = workItemRefs
+            .map((ref) => workItemMap.get(String(ref.id)))
+            .filter(Boolean);
+
+          return {
+            pullRequestId: pr.pullRequestId,
+            title: pr.title || '(No Title)',
+            description: pr.description || '',
+            status: pr.status || 'active',
+            isDraft: Boolean(pr.isDraft),
+            creationDate: pr.creationDate || null,
+            closedDate: pr.closedDate || null,
+            mergeStatus: pr.mergeStatus || 'unknown',
+            sourceBranch: (pr.sourceRefName || '').replace(
+              /^refs\/heads\//,
+              ''
+            ),
+            targetBranch: (pr.targetRefName || '').replace(
+              /^refs\/heads\//,
+              ''
+            ),
+            repository: {
+              id: pr.repository?.id || '',
+              name: repoName,
+            },
+            createdBy: {
+              id: pr.createdBy?.id || '',
+              name: pr.createdBy?.displayName || 'Unknown',
+              email: pr.createdBy?.uniqueName || '',
+              avatar: pr.createdBy?.imageUrl || '',
+              isTeamMember: isInTeam(pr.createdBy),
+            },
+            reviewers,
+            minimumApproverCount,
+            approvedCount: approvedReviewers.length,
+            rejectedCount: rejectedReviewers.length,
+            pendingReviewers,
+            requiredPendingReviewers,
+            isApprovalComplete:
+              rejectedReviewers.length === 0 &&
+              requiredPendingReviewers.length === 0 &&
+              approvedReviewers.length >= minimumApproverCount,
+            pipelines,
+            pipelineHealth,
+            linkedWorkItems,
+            webUrl,
+          };
+        }
+      );
+
+      sendJson(res, 200, {
+        team,
+        status,
+        scope,
+        totalProjectActivePrs: allPrs.length,
+        teamMembersCount: teamMembers.length,
+        pullRequests,
+      });
+      return;
+    }
+
+    sendJson(res, 404, { error: 'API route not found' });
+  } catch (err) {
+    console.error('API Error:', err);
+    sendJson(res, 500, {
+      error: err.message || 'Internal Server Error',
+    });
+  }
+}
