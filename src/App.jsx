@@ -15,6 +15,7 @@ import {
   ArrowUpRight,
   ArrowLeftRight,
   LogOut,
+  SunMoon,
 } from 'lucide-react';
 import TeamScheduleView, {
   DelayBadge,
@@ -33,8 +34,6 @@ import {
   copyTextToClipboard,
 } from './utils/auth.js';
 import logoImg from './img/Logo.png';
-import iconDarkOff from './icon/icon-dark-off.png';
-import iconDarkOn from './icon/icon-dark-on.png';
 
 const DONE_STATES = new Set(['Done', 'Closed', 'Resolved', 'Completed']);
 const ACTIVE_STATES = new Set([
@@ -1143,26 +1142,15 @@ export default function App() {
                   </span>
                 </button>
 
-                {/* Dark Mode Icon Toggle (Icon-only, no button border/frame) */}
+                {/* Dark Mode Toggle (Lucide SunMoon) */}
                 <button
                   type="button"
                   onClick={toggleDarkMode}
                   title={isDarkMode ? 'เปลี่ยนเป็น Light Mode' : 'เปลี่ยนเป็น Dark Mode'}
                   aria-label={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                  className="p-0 border-0 bg-transparent shadow-none hover:opacity-70 transition-opacity cursor-pointer inline-flex items-center justify-center shrink-0 active:scale-90 focus:outline-none"
+                  className="w-10 h-10 rounded-sm border border-hairline bg-canvas hover:bg-canvas-soft hover:border-hairline-strong text-body hover:text-ink transition-colors cursor-pointer inline-flex items-center justify-center shrink-0 active:scale-95 focus:outline-none"
                 >
-                  {[iconDarkOff, iconDarkOn].map((src, i) => (
-                    <img
-                      key={src}
-                      src={src}
-                      alt=""
-                      width={28}
-                      height={28}
-                      className={`w-7 h-7 object-contain select-none pointer-events-none dark:invert ${
-                        (i === 1) === isDarkMode ? 'block' : 'hidden'
-                      }`}
-                    />
-                  ))}
+                  <SunMoon className="w-5 h-5 transition-transform active:rotate-45" />
                 </button>
               </div>
             </div>
