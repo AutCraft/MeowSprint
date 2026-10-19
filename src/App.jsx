@@ -15,7 +15,8 @@ import {
   ArrowUpRight,
   ArrowLeftRight,
   LogOut,
-  SunMoon,
+  Lightbulb,
+  LightbulbOff,
 } from 'lucide-react';
 import TeamScheduleView, {
   DelayBadge,
@@ -1142,15 +1143,19 @@ export default function App() {
                   </span>
                 </button>
 
-                {/* Dark Mode Toggle (Lucide SunMoon) */}
+                {/* Dark Mode Icon Toggle (Icon-only, no border/frame) */}
                 <button
                   type="button"
                   onClick={toggleDarkMode}
                   title={isDarkMode ? 'เปลี่ยนเป็น Light Mode' : 'เปลี่ยนเป็น Dark Mode'}
                   aria-label={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                  className="w-10 h-10 rounded-sm border border-hairline bg-canvas hover:bg-canvas-soft hover:border-hairline-strong text-body hover:text-ink transition-colors cursor-pointer inline-flex items-center justify-center shrink-0 active:scale-95 focus:outline-none"
+                  className="p-1.5 border-0 bg-transparent shadow-none hover:opacity-70 transition-opacity cursor-pointer inline-flex items-center justify-center shrink-0 active:scale-90 focus:outline-none"
                 >
-                  <SunMoon className="w-5 h-5 transition-transform active:rotate-45" />
+                  {isDarkMode ? (
+                    <LightbulbOff className="w-6 h-6 text-mute hover:text-ink transition-colors" />
+                  ) : (
+                    <Lightbulb className="w-6 h-6 text-warning transition-colors" />
+                  )}
                 </button>
               </div>
             </div>
