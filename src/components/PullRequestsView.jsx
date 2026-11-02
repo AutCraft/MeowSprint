@@ -16,9 +16,11 @@ import {
   ChevronDown,
   ChevronRight,
   PlayCircle,
+  FileWarning,
 } from 'lucide-react';
 import { WorkItemTypeBadge } from './TeamScheduleView.jsx';
 import { apiFetch } from '../utils/auth.js';
+import { isDraftWorkItem } from '../utils/workItemHelpers.js';
 
 function formatRelativeTime(dateStr) {
   if (!dateStr) return '—';
@@ -66,17 +68,17 @@ function PipelineHealthBadge({ health, pipelines = [] }) {
       </span>
     );
   }
-  if (health === 'expired') {
+  if (health === 'queued') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning-soft text-warning-deep border border-warning/30 text-caption-mono font-medium">
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-canvas-soft-2 text-body border border-hairline text-caption-mono font-medium">
         <Clock className="w-3.5 h-3.5 shrink-0" />
-        <span>Build หมดอายุ (รันผ่านแล้วแต่ต้อง Re-queue)</span>
+        <span>รอคิวรัน Pipeline</span>
       </span>
     );
   }
   if (health === 'passed') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-link-bg-soft text-link-deep border border-link/30 text-caption-mono font-medium">
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success-soft text-success-deep border border-success/30 text-caption-mono font-medium">
         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
         <span>Pipeline รันผ่าน ({passedCount}/{pipelines.length})</span>
       </span>
@@ -97,11 +99,11 @@ function ReviewerVoteChip({ reviewer }) {
   let Icon = Clock;
 
   if (voteStatus === 'approved') {
-    chipStyle = 'bg-link-bg-soft text-link-deep border-link/30';
+    chipStyle = 'bg-success-soft text-success-deep border-success/30';
     statusText = 'Confirm แล้ว';
     Icon = CheckCircle2;
   } else if (voteStatus === 'approved-suggestions') {
-    chipStyle = 'bg-link-bg-soft text-link-deep border-link/30';
+    chipStyle = 'bg-success-soft text-success-deep border-success/30';
     statusText = 'Confirm (มีข้อเสนอแนะ)';
     Icon = CheckCircle2;
   } else if (voteStatus === 'waiting-for-author') {
@@ -131,18 +133,19 @@ function ReviewerVoteChip({ reviewer }) {
 }
 
 export default function PullRequestsView({
-  selectedTeam,
+  selectedTeams = [],
+  selectedTeam = '',
   sprintItems = [],
   defaultCollapsed = false,
+  isCsvMode = false,
 }) {
   const [prs, setPrs] = useState([]);
   const [totalProjectPrs, setTotalProjectPrs] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!isCsvMode);
   const [error, setError] = useState(null);
 
-  const [scope, setScope] = useState('team'); // 'team' | 'all'
   const [prStatusFilter, setPrStatusFilter] = useState('active'); // 'active' | 'completed'
-  const [quickFilter, setQuickFilter] = useState('ALL'); // 'ALL' | 'FAILED_PIPELINE' | 'NEED_CONFIRM' | 'READY' | 'CONFLICT'
+  const [quickFilter, setQuickFilter] = useState('ALL'); // 'ALL' | 'FAILED_PIPELINE' | 'NEED_CONFIRM' | 'READY' | 'CONFLICT' | 'DRAFT'
   const [authorFilter, setAuthorFilter] = useState('ALL');
   const [reviewerFilter, setReviewerFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -199,6 +202,13 @@ export default function PullRequestsView({
     setSectionOverrides(next);
   };
 
+  const teamsParam = useMemo(() => {
+    if (Array.isArray(selectedTeams) && selectedTeams.length > 0) {
+      return selectedTeams.join(',');
+    }
+    return selectedTeam || '';
+  }, [selectedTeams, selectedTeam]);
+
   const extraMembersParam = useMemo(() => {
     const names = new Set();
     for (const it of sprintItems) {
@@ -208,13 +218,17 @@ export default function PullRequestsView({
   }, [sprintItems]);
 
   const fetchPullRequests = useCallback(async () => {
+    if (isCsvMode) {
+      setLoading(false);
+      setPrs([]);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       const params = new URLSearchParams({
-        team: selectedTeam || '',
+        teams: teamsParam,
         status: prStatusFilter,
-        scope,
         extraMembers: extraMembersParam,
       });
       const data = await apiFetch(`/api/pull-requests?${params.toString()}`);
@@ -225,7 +239,7 @@ export default function PullRequestsView({
     } finally {
       setLoading(false);
     }
-  }, [selectedTeam, prStatusFilter, scope, extraMembersParam]);
+  }, [isCsvMode, teamsParam, prStatusFilter, extraMembersParam]);
 
   useEffect(() => {
     fetchPullRequests();
@@ -240,10 +254,16 @@ export default function PullRequestsView({
       (p) => p.pipelineHealth === 'passed'
     ).length;
     const runningPipelines = prs.filter(
-      (p) => p.pipelineHealth === 'running' || p.pipelineHealth === 'expired'
+      (p) => p.pipelineHealth === 'running' || p.pipelineHealth === 'queued'
     ).length;
     const needConfirm = prs.filter((p) => !p.isApprovalComplete).length;
     const conflicts = prs.filter((p) => p.mergeStatus === 'conflicts').length;
+    const draftCount = prs.filter(
+      (p) =>
+        p.isDraft ||
+        p.hasDraftCards ||
+        (p.linkedWorkItems || []).some((wi) => isDraftWorkItem(wi))
+    ).length;
     const readyToMerge = prs.filter(
       (p) =>
         p.isApprovalComplete &&
@@ -269,11 +289,29 @@ export default function PullRequestsView({
       runningPipelines,
       needConfirm,
       conflicts,
+      draftCount,
       readyToMerge,
       authors,
       reviewers,
     };
   }, [prs]);
+
+  // Fix Reviewer & Author Filter Bug when switching between Completed (Merged) and Active tabs:
+  // If the selected reviewer or author is not present in the new tab's options, reset state to 'ALL'
+  useEffect(() => {
+    if (
+      reviewerFilter !== 'ALL' &&
+      !summary.reviewers.includes(reviewerFilter)
+    ) {
+      setReviewerFilter('ALL');
+    }
+  }, [summary.reviewers, reviewerFilter]);
+
+  useEffect(() => {
+    if (authorFilter !== 'ALL' && !summary.authors.includes(authorFilter)) {
+      setAuthorFilter('ALL');
+    }
+  }, [summary.authors, authorFilter]);
 
   const filteredPrs = useMemo(() => {
     return prs.filter((pr) => {
@@ -291,6 +329,15 @@ export default function PullRequestsView({
       )
         return false;
       if (quickFilter === 'CONFLICT' && pr.mergeStatus !== 'conflicts')
+        return false;
+      if (
+        quickFilter === 'DRAFT' &&
+        !(
+          pr.isDraft ||
+          pr.hasDraftCards ||
+          (pr.linkedWorkItems || []).some((wi) => isDraftWorkItem(wi))
+        )
+      )
         return false;
 
       if (authorFilter !== 'ALL' && pr.createdBy?.name !== authorFilter)
@@ -338,6 +385,20 @@ export default function PullRequestsView({
     setAllPrsSections(!isAllPrsExpanded);
   };
 
+  if (isCsvMode) {
+    return (
+      <section className="bg-canvas rounded-md p-8 sm:p-12 shadow-level-3 border border-hairline text-center space-y-3">
+        <GitPullRequest className="w-8 h-8 text-mute mx-auto" />
+        <h2 className="text-display-sm text-ink">
+          ข้อมูล Pull Requests ใช้ได้เมื่อเชื่อมต่อผ่าน Azure DevOps Token (Read-Only).
+        </h2>
+        <p className="text-body-sm text-body max-w-lg mx-auto">
+          ขณะนี้คุณกำลังใช้งานในโหมดไฟล์ CSV ซึ่งไม่มีข้อมูล Git Pull Requests และ Pipelines หากต้องการดูสถานะ PR สามารถเชื่อมต่อด้วย Read-Only Token ได้จากเมนู Logout
+        </p>
+      </section>
+    );
+  }
+
   return (
     <section className="space-y-4 sm:space-y-6">
       {/* Top 4 KPI Summary Cards */}
@@ -347,16 +408,14 @@ export default function PullRequestsView({
           className="bg-canvas rounded-md p-4 sm:p-5 shadow-level-3 cursor-pointer hover:bg-canvas-soft transition-colors"
         >
           <div className="text-caption-mono uppercase text-mute flex items-center justify-between">
-            <span>OPEN PULL REQUESTS</span>
+            <span>PULL REQUESTS</span>
             <GitPullRequest className="w-4 h-4 text-ink" />
           </div>
           <div className="text-display-md text-ink mt-1 font-mono">
             {summary.total} PRs
           </div>
           <div className="text-caption text-body mt-1">
-            {scope === 'team'
-              ? `ของทีม ${selectedTeam} (จากทั้งหมด ${totalProjectPrs} PR ในโปรเจกต์)`
-              : `แสดงทั้งหมดในโปรเจกต์ (${totalProjectPrs} PR)`}
+            แสดงรายการ PR ของทีม ({totalProjectPrs} PR ในโปรเจกต์) · Draft {summary.draftCount} รายการ
           </div>
         </div>
 
@@ -402,7 +461,7 @@ export default function PullRequestsView({
             {summary.failedPipelines} PRs
           </div>
           <div className="text-caption text-body mt-1">
-            รันผ่าน {summary.passedPipelines} PR · กำลังรัน/หมดอายุ{' '}
+            รันผ่าน {summary.passedPipelines} PR · กำลังรัน/รอคิว{' '}
             {summary.runningPipelines} PR
           </div>
         </div>
@@ -472,31 +531,7 @@ export default function PullRequestsView({
                 </span>
               </button>
 
-              {/* Scope Toggle: Team vs All Project */}
-              <div className="inline-flex bg-canvas-soft p-1 rounded-pill-sm border border-hairline">
-                <button
-                  onClick={() => setScope('team')}
-                  className={`px-3 py-1 rounded-pill-sm text-caption-mono transition-colors ${
-                    scope === 'team'
-                      ? 'bg-primary text-on-primary font-medium'
-                      : 'text-body hover:text-ink'
-                  }`}
-                >
-                  เฉพาะทีม {selectedTeam}
-                </button>
-                <button
-                  onClick={() => setScope('all')}
-                  className={`px-3 py-1 rounded-pill-sm text-caption-mono transition-colors ${
-                    scope === 'all'
-                      ? 'bg-primary text-on-primary font-medium'
-                      : 'text-body hover:text-ink'
-                  }`}
-                >
-                  ทั้งโปรเจกต์ ({totalProjectPrs})
-                </button>
-              </div>
-
-              {/* Status Toggle: Active vs Completed */}
+              {/* Status Toggle: Active vs Completed (Scope Toggle removed as requested) */}
               <div className="inline-flex bg-canvas-soft p-1 rounded-pill-sm border border-hairline">
                 <button
                   onClick={() => setPrStatusFilter('active')}
@@ -548,6 +583,10 @@ export default function PullRequestsView({
               {
                 id: 'READY',
                 label: `✅ Confirm ครบ & ไม่พัง (${summary.readyToMerge})`,
+              },
+              {
+                id: 'DRAFT',
+                label: `📝 ยังเป็น Draft / การ์ด Draft (${summary.draftCount})`,
               },
               {
                 id: 'CONFLICT',
@@ -629,16 +668,6 @@ export default function PullRequestsView({
         ) : filteredPrs.length === 0 ? (
           <div className="p-8 sm:p-12 text-center text-body-md text-mute">
             ไม่พบรายการ Pull Request ที่ตรงกับเงื่อนไข
-            {scope === 'team' && totalProjectPrs > 0 && (
-              <div className="mt-2">
-                <button
-                  onClick={() => setScope('all')}
-                  className="text-link hover:underline text-body-sm font-medium"
-                >
-                  กดเพื่อดู PR ทั้งหมดในโปรเจกต์ ({totalProjectPrs} รายการ) →
-                </button>
-              </div>
-            )}
           </div>
         ) : (
           <div className="divide-y divide-hairline">
@@ -647,6 +676,9 @@ export default function PullRequestsView({
               const sections = getPrSections(pr.pullRequestId);
               const hasLinkedCards =
                 pr.linkedWorkItems && pr.linkedWorkItems.length > 0;
+              const draftLinkedCards = (pr.linkedWorkItems || []).filter((wi) =>
+                Boolean(wi.isDraft || isDraftWorkItem(wi))
+              );
               const isAnySectionOpen =
                 sections.confirm ||
                 sections.pipelines ||
@@ -678,8 +710,15 @@ export default function PullRequestsView({
                           <ExternalLink className="w-3 h-3" />
                         </a>
                         {pr.isDraft && (
-                          <span className="px-2 py-0.5 rounded-full bg-canvas-soft-2 border border-hairline text-caption-mono text-body">
-                            DRAFT
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep border border-warning/40 text-caption-mono font-semibold">
+                            <FileWarning className="w-3 h-3" />
+                            PR DRAFT
+                          </span>
+                        )}
+                        {draftLinkedCards.length > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-soft text-violet-deep border border-violet/30 text-caption-mono font-medium">
+                            <FileWarning className="w-3 h-3" />
+                            มีการ์ด Draft ({draftLinkedCards.length} ใบ)
                           </span>
                         )}
                         {hasConflict && (
@@ -742,7 +781,7 @@ export default function PullRequestsView({
 
                       <div className="text-caption-mono">
                         {pr.isApprovalComplete ? (
-                          <span className="inline-flex items-center gap-1 text-link-deep font-medium">
+                          <span className="inline-flex items-center gap-1 text-success-deep font-medium">
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             กด Confirm ครบแล้ว ({pr.approvedCount}/
                             {pr.minimumApproverCount})
@@ -937,23 +976,19 @@ export default function PullRequestsView({
                               {pr.pipelines.map((pl) => {
                                 let badgeStyle =
                                   'bg-canvas border-hairline text-body';
-                                let stateLabel = 'รอคิวรัน (Queued)';
+                                let stateLabel = '⏳ รอคิวรัน (Queued)';
                                 if (pl.state === 'failed') {
                                   badgeStyle =
                                     'bg-error-soft text-error-deep border-error/40';
                                   stateLabel = '💥 ระเบิด / ไม่ผ่าน';
                                 } else if (pl.state === 'passed') {
                                   badgeStyle =
-                                    'bg-link-bg-soft text-link-deep border-link/30';
+                                    'bg-success-soft text-success-deep border-success/30';
                                   stateLabel = '✅ รันผ่าน';
                                 } else if (pl.state === 'running') {
                                   badgeStyle =
                                     'bg-warning-soft text-warning-deep border-warning/30';
                                   stateLabel = '⏳ กำลังรัน';
-                                } else if (pl.state === 'expired') {
-                                  badgeStyle =
-                                    'bg-warning-soft text-warning-deep border-warning/30';
-                                  stateLabel = '🔄 หมดอายุ (ต้อง Re-queue)';
                                 }
 
                                 return (
@@ -998,33 +1033,47 @@ export default function PullRequestsView({
                     </div>
                   )}
 
-                  {/* Collapsible Linked Work Items Row */}
+                  {/* Collapsible Linked Work Items Row (Highlighting any Draft Card) */}
                   {hasLinkedCards && sections.cards && (
                     <div className="mt-3 p-3 rounded-sm bg-canvas-soft/60 border border-hairline flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
                         <span className="text-caption-mono uppercase text-mute font-medium">
                           LINKED CARDS ({pr.linkedWorkItems.length}):
                         </span>
-                        {pr.linkedWorkItems.map((wi) => (
-                          <a
-                            key={wi.id}
-                            href={wi.webUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-xs bg-canvas hover:bg-canvas-soft-2 border border-hairline text-caption transition-colors max-w-full"
-                          >
-                            <WorkItemTypeBadge type={wi.type} />
-                            <span className="font-mono text-link font-medium shrink-0">
-                              #{wi.id}
-                            </span>
-                            <span className="text-ink truncate max-w-[150px] sm:max-w-[260px]">
-                              {wi.title}
-                            </span>
-                            <span className="text-mute font-mono text-[10px] shrink-0">
-                              ({wi.state})
-                            </span>
-                          </a>
-                        ))}
+                        {pr.linkedWorkItems.map((wi) => {
+                          const isCardDraft = Boolean(
+                            wi.isDraft || isDraftWorkItem(wi)
+                          );
+                          return (
+                            <a
+                              key={wi.id}
+                              href={wi.webUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-xs border text-caption transition-colors max-w-full ${
+                                isCardDraft
+                                  ? 'bg-warning-soft/50 border-warning/40 hover:bg-warning-soft/80'
+                                  : 'bg-canvas hover:bg-canvas-soft-2 border-hairline'
+                              }`}
+                            >
+                              <WorkItemTypeBadge type={wi.type} />
+                              <span className="font-mono text-link font-medium shrink-0">
+                                #{wi.id}
+                              </span>
+                              <span className="text-ink truncate max-w-[150px] sm:max-w-[260px]">
+                                {wi.title}
+                              </span>
+                              <span className="text-mute font-mono text-[10px] shrink-0">
+                                ({wi.state})
+                              </span>
+                              {isCardDraft && (
+                                <span className="px-1.5 py-0.2 rounded-full bg-warning text-white font-mono text-[9px] font-semibold uppercase shrink-0">
+                                  DRAFT
+                                </span>
+                              )}
+                            </a>
+                          );
+                        })}
                       </div>
                       <button
                         type="button"

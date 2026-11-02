@@ -11,8 +11,12 @@ export function loadActiveSession() {
       sessionStorage.getItem(ACTIVE_SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
+    if (parsed?.mode === 'csv' && parsed?.csvData) {
+      return parsed;
+    }
     if (parsed?.org && parsed?.project && parsed?.pat) {
       return {
+        mode: 'ado',
         org: String(parsed.org).trim(),
         project: String(parsed.project).trim(),
         pat: String(parsed.pat).trim(),
@@ -26,6 +30,7 @@ export function loadActiveSession() {
 
 export function saveActiveSession({ org, project, pat }, remember = true) {
   const clean = {
+    mode: 'ado',
     org: String(org || '').trim(),
     project: String(project || '').trim(),
     pat: String(pat || '').trim(),
@@ -47,11 +52,28 @@ export function saveActiveSession({ org, project, pat }, remember = true) {
   return clean;
 }
 
+export function saveCsvSession(csvData) {
+  const clean = {
+    mode: 'csv',
+    org: csvData.org || 'CSV Workspace',
+    project: csvData.project || 'CSV Sprint',
+    csvData,
+    savedAt: new Date().toISOString(),
+  };
+  inMemorySession = clean;
+  try {
+    sessionStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(clean));
+  } catch {
+    // ignore storage quota errors for large CSVs
+  }
+  return clean;
+}
+
 export function clearActiveSession() {
   inMemorySession = null;
   try {
-    localStorage.clear();
-    sessionStorage.clear();
+    localStorage.removeItem(ACTIVE_SESSION_KEY);
+    sessionStorage.removeItem(ACTIVE_SESSION_KEY);
   } catch {
     // ignore
   }
@@ -73,12 +95,19 @@ export function loadRememberedCreds() {
 }
 
 export function clearRememberedCreds() {
-  clearActiveSession();
+  inMemorySession = null;
+  try {
+    localStorage.removeItem(ACTIVE_SESSION_KEY);
+    localStorage.removeItem(REMEMBERED_CREDS_KEY);
+    sessionStorage.removeItem(ACTIVE_SESSION_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 export function buildAdoHeaders(auth) {
   const session = auth || loadActiveSession();
-  if (!session) return {};
+  if (!session || session.mode === 'csv') return {};
   return {
     'x-ado-org': encodeURIComponent(session.org || ''),
     'x-ado-project': encodeURIComponent(session.project || ''),
@@ -133,4 +162,3 @@ export async function copyTextToClipboard(text) {
     return false;
   }
 }
-

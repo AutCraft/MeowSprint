@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   KeyRound,
   Building2,
@@ -10,14 +10,21 @@ import {
   CheckCircle2,
   Trash2,
   ShieldCheck,
+  Upload,
+  FileSpreadsheet,
+  ChevronDown,
+  ChevronRight,
+  Lock,
 } from 'lucide-react';
 import logoImg from '../img/Logo.png';
 import {
   loadRememberedCreds,
   saveActiveSession,
+  saveCsvSession,
   clearRememberedCreds,
   apiFetch,
 } from '../utils/auth.js';
+import { parseUploadedCsvData } from '../utils/csvParser.js';
 
 export default function LoginView({ onLoginSuccess }) {
   const remembered = loadRememberedCreds();
@@ -28,8 +35,14 @@ export default function LoginView({ onLoginSuccess }) {
   const [rememberMe, setRememberMe] = useState(true);
   const [showPat, setShowPat] = useState(false);
 
+  // Hidden token section by default (unless user clicks to expand)
+  const [showTokenSection, setShowTokenSection] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  const [dragActive, setDragActive] = useState(false);
+  const fileInputRef = useRef(null);
+
   const [hasRemembered, setHasRemembered] = useState(
     Boolean(remembered?.org || remembered?.project || remembered?.pat)
   );
@@ -66,7 +79,36 @@ export default function LoginView({ onLoginSuccess }) {
     setOrg(val);
   };
 
-  const handleSubmit = async (e) => {
+  const handleCsvFile = async (file) => {
+    if (!file) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      const text = await file.text();
+      const parsed = parseUploadedCsvData(text, file.name);
+      const savedSession = saveCsvSession(parsed);
+      onLoginSuccess(savedSession, parsed.teams || []);
+    } catch (err) {
+      setError(
+        err.message ||
+          'ไม่สามารถอ่านไฟล์ CSV ได้ กรุณาตรวจสอบรูปแบบคอลัมน์ในไฟล์ CSV'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file) {
+      handleCsvFile(file);
+    }
+  };
+
+  const handleSubmitToken = async (e) => {
     e.preventDefault();
     setError(null);
 
@@ -113,7 +155,7 @@ export default function LoginView({ onLoginSuccess }) {
     <div className="min-h-screen bg-canvas-soft text-ink flex flex-col justify-between">
       {/* Top Minimal Brand Bar */}
       <header className="border-b border-hairline bg-canvas">
-        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2">
+        <div className="max-w-page mx-auto px-3.5 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <img
               src={logoImg}
@@ -126,47 +168,40 @@ export default function LoginView({ onLoginSuccess }) {
                   MeowSprint
                 </span>
                 <span className="px-2 py-0.5 rounded-full bg-canvas-soft text-caption-mono text-body border border-hairline">
-                  LOGIN
+                  SPRINT ANALYTICS
                 </span>
               </div>
               <p className="text-caption-mono text-mute truncate">
-                Connect your Organization, Project & Personal Access Token
+                Upload Azure Boards CSV or connect with Read-Only PAT
               </p>
             </div>
           </div>
 
           <div className="hidden sm:flex items-center gap-2 text-caption-mono text-mute shrink-0">
             <ShieldCheck className="w-4 h-4 text-link" />
-            <span>Direct Azure DevOps REST API v7.1</span>
+            <span>CSV Import & Read-Only Azure DevOps API</span>
           </div>
         </div>
       </header>
 
-      {/* Main Centered Login Card */}
-      <main className="flex-1 flex items-center justify-center px-3.5 sm:px-4 py-6 sm:py-12">
-        <div className="w-full max-w-lg bg-canvas rounded-md shadow-level-3 border border-hairline overflow-hidden">
-          <div className="p-5 sm:p-8 border-b border-hairline bg-canvas">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-caption-mono uppercase text-mute">
-                MEOWSPRINT · AZURE DEVOPS AUTHENTICATION
-              </div>
-              {hasRemembered && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-link-bg-soft text-link-deep text-caption-mono">
-                  <CheckCircle2 className="w-3 h-3" />
-                  จำค่าล่าสุดไว้แล้ว
-                </span>
-              )}
-            </div>
+      {/* Main Centered Entry Card */}
+      <main className="flex-1 flex items-center justify-center px-3.5 sm:px-4 py-6 sm:py-12 relative overflow-hidden">
+        <div className="absolute inset-0 vercel-hero-mesh pointer-events-none opacity-75" />
 
+        <div className="relative w-full max-w-xl bg-canvas rounded-lg shadow-level-4 border border-hairline overflow-hidden">
+          <div className="p-5 sm:p-8 border-b border-hairline bg-canvas">
+            <div className="text-caption-mono uppercase text-mute">
+              MEOWSPRINT · WORKSPACE ENTRY
+            </div>
             <h1 className="text-display-md text-ink mt-1.5">
-              เข้าสู่ระบบ MeowSprint.
+              เริ่มต้นใช้งาน MeowSprint.
             </h1>
             <p className="text-body-sm text-body mt-1">
-              กรอกชื่อ Organization, Project และ Personal Access Token (PAT) เพื่อดึงข้อมูล Sprint, ตารางเวลาทีม และ Pull Requests
+              อัปโหลดไฟล์ CSV ที่ Export จาก Azure Boards เพื่อดูสรุป Sprint, ตารางเวลาทีม และภาระงานได้ทันที
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="p-5 sm:p-8 space-y-4 sm:space-y-5">
+          <div className="p-5 sm:p-8 space-y-6">
             {error && (
               <div className="p-3.5 rounded-sm bg-error-soft/70 border border-error/40 text-error-deep text-body-sm flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -174,143 +209,250 @@ export default function LoginView({ onLoginSuccess }) {
               </div>
             )}
 
-            {/* 1. Organization */}
+            {/* PRIMARY ENTRY: UPLOAD CSV */}
             <div>
-              <label className="block text-caption-mono uppercase text-body mb-1.5">
-                1. ORGANIZATION NAME (หรือวาง URL ของ Azure DevOps)
-              </label>
-              <div className="relative">
-                <Building2 className="w-4 h-4 text-mute absolute left-3.5 top-3" />
-                <input
-                  type="text"
-                  value={org}
-                  onChange={(e) => handleOrgChange(e.target.value)}
-                  placeholder="กรอกชื่อ Organization หรือวาง URL..."
-                  autoComplete="organization"
-                  required
-                  className="w-full h-10 pl-10 pr-3 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm font-mono"
-                />
-              </div>
-              <p className="text-[11px] font-mono text-mute mt-1 break-all">
-                https://dev.azure.com/
-                <span className="text-ink font-medium">
-                  {org.trim() || '{organization}'}
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-caption-mono uppercase text-ink font-medium flex items-center gap-1.5">
+                  <FileSpreadsheet className="w-4 h-4 text-link" />
+                  <span>อัปโหลดไฟล์ CSV (แนะนำ · ใช้งานได้ทันที)</span>
                 </span>
-                /
-                <span className="text-ink font-medium">
-                  {project.trim() || '{project}'}
-                </span>
-              </p>
-            </div>
-
-            {/* 2. Project */}
-            <div>
-              <label className="block text-caption-mono uppercase text-body mb-1.5">
-                2. PROJECT NAME
-              </label>
-              <div className="relative">
-                <FolderKanban className="w-4 h-4 text-mute absolute left-3.5 top-3" />
-                <input
-                  type="text"
-                  value={project}
-                  onChange={(e) => setProject(e.target.value)}
-                  placeholder="กรอกชื่อ Project..."
-                  required
-                  className="w-full h-10 pl-10 pr-3 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm font-mono"
-                />
+                <span className="text-caption-mono text-mute">.CSV UTF-8</span>
               </div>
-            </div>
 
-            {/* 3. Personal Access Token (PAT) */}
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
-                <label className="block text-caption-mono uppercase text-body">
-                  3. PERSONAL ACCESS TOKEN (TOKEN / PAT)
-                </label>
-                <a
-                  href="https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops&tabs=Windows"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-caption-mono text-link hover:underline"
-                >
-                  วิธีการเอา Token ↗
-                </a>
-              </div>
-              <div className="relative">
-                <KeyRound className="w-4 h-4 text-mute absolute left-3.5 top-3" />
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragActive(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragActive(false);
+                }}
+                onDrop={handleDrop}
+                onClick={() => fileInputRef.current?.click()}
+                className={`border-2 border-dashed rounded-md p-6 sm:p-8 text-center cursor-pointer transition-all ${
+                  dragActive
+                    ? 'border-link bg-link-bg-soft/30'
+                    : 'border-hairline-strong/60 hover:border-ink bg-canvas-soft hover:bg-canvas-soft-2/60'
+                }`}
+              >
                 <input
-                  type={showPat ? 'text' : 'password'}
-                  value={pat}
-                  onChange={(e) => setPat(e.target.value)}
-                  placeholder="กรอก Personal Access Token..."
-                  required
-                  className="w-full h-10 pl-10 pr-10 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm font-mono"
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) handleCsvFile(file);
+                  }}
+                  className="hidden"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPat((v) => !v)}
-                  className="absolute right-3 top-2.5 text-mute hover:text-ink"
-                  title={showPat ? 'ซ่อน Token' : 'แสดง Token'}
-                >
-                  {showPat ? (
-                    <EyeOff className="w-4 h-4" />
-                  ) : (
-                    <Eye className="w-4 h-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Remember Me Checkbox + Clear Saved Button */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
-              <label className="inline-flex items-start sm:items-center gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className="w-4 h-4 mt-0.5 sm:mt-0 rounded-xs border-hairline text-ink focus:ring-0 accent-black shrink-0"
-                />
-                <span className="text-body-sm text-ink">
-                  จำค่า Organization, Project และ Token ไว้ในเครื่องนี้
-                </span>
-              </label>
-
-              {hasRemembered && (
-                <button
-                  type="button"
-                  onClick={handleClearSaved}
-                  className="text-caption-mono text-error-deep hover:underline inline-flex items-center gap-1 shrink-0 self-end sm:self-auto"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  <span>ล้างค่าที่จำไว้</span>
-                </button>
-              )}
-            </div>
-
-            {/* Submit Button */}
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full h-11 px-5 rounded-sm bg-primary hover:bg-primary-hover text-on-primary text-body-sm-strong inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
-            >
-              {submitting ? (
-                <>
-                  <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  <span>กำลังตรวจสอบและเชื่อมต่อ Azure DevOps...</span>
-                </>
-              ) : (
-                <>
-                  <span>เข้าสู่ระบบ (Connect & Remember)</span>
+                <div className="w-12 h-12 rounded-full bg-primary text-on-primary flex items-center justify-center mx-auto mb-3 shadow-level-2">
+                  <Upload className="w-5 h-5" />
+                </div>
+                <div className="text-body-md-strong text-ink">
+                  คลิกเพื่อเลือกไฟล์ CSV หรือลากไฟล์มาวางที่นี่
+                </div>
+                <p className="text-caption text-body mt-1">
+                  รองรับไฟล์ CSV จาก Azure Boards Query / Backlog หรือไฟล์ที่ Export จาก MeowSprint
+                </p>
+                <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-pill bg-primary text-on-primary text-body-sm-strong">
+                  <span>เลือกไฟล์ .CSV จากเครื่อง</span>
                   <ArrowRight className="w-4 h-4" />
-                </>
+                </div>
+              </div>
+            </div>
+
+            {/* COLLAPSIBLE / HIDDEN SECTION: CONNECT VIA TOKEN (READ-ONLY) */}
+            <div className="border border-hairline rounded-md overflow-hidden bg-canvas-soft/60">
+              <button
+                type="button"
+                onClick={() => setShowTokenSection((v) => !v)}
+                className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-canvas-soft-2 transition-colors"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  {showTokenSection ? (
+                    <ChevronDown className="w-4 h-4 text-body shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-body shrink-0" />
+                  )}
+                  <KeyRound className="w-4 h-4 text-ink shrink-0" />
+                  <span className="text-body-sm-strong text-ink truncate">
+                    เชื่อมต่อผ่าน Azure DevOps Token (PAT)
+                  </span>
+                  {hasRemembered && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-soft text-success-deep text-[11px] font-mono shrink-0">
+                      <CheckCircle2 className="w-3 h-3" />
+                      จำค่าไว้แล้ว
+                    </span>
+                  )}
+                </div>
+                <span className="text-caption-mono text-mute shrink-0 ml-2">
+                  {showTokenSection ? 'ซ่อน' : 'คลิกเพื่อกรอก Token'}
+                </span>
+              </button>
+
+              {showTokenSection && (
+                <form
+                  onSubmit={handleSubmitToken}
+                  className="p-4 sm:p-5 border-t border-hairline bg-canvas space-y-4"
+                >
+                  {/* Read-Only Security Notice Banner */}
+                  <div className="p-3 rounded-sm bg-warning-soft/70 border border-warning/40 text-warning-deep text-caption flex items-start gap-2.5">
+                    <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <strong className="font-semibold block text-ink">
+                        คำแนะนำเพื่อความปลอดภัย: กรุณาใช้ Token สิทธิ์เฉพาะ Read-Only เท่านั้น
+                      </strong>
+                      <span>
+                        เมื่อสร้าง Personal Access Token (PAT) ใน Azure DevOps ให้ติ๊กเลือกเฉพาะสิทธิ์การอ่าน (Read) ได้แก่{' '}
+                        <code className="font-mono bg-canvas px-1 py-0.5 rounded-xs border border-hairline text-ink">
+                          Work Items (Read)
+                        </code>
+                        ,{' '}
+                        <code className="font-mono bg-canvas px-1 py-0.5 rounded-xs border border-hairline text-ink">
+                          Code (Read)
+                        </code>{' '}
+                        และ{' '}
+                        <code className="font-mono bg-canvas px-1 py-0.5 rounded-xs border border-hairline text-ink">
+                          Build (Read)
+                        </code>{' '}
+                        เท่านั้น ห้ามเปิดสิทธิ์ Write/Manage
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 1. Organization */}
+                  <div>
+                    <label className="block text-caption-mono uppercase text-body mb-1.5">
+                      1. ORGANIZATION NAME (หรือวาง URL ของ Azure DevOps)
+                    </label>
+                    <div className="relative">
+                      <Building2 className="w-4 h-4 text-mute absolute left-3.5 top-3" />
+                      <input
+                        type="text"
+                        value={org}
+                        onChange={(e) => handleOrgChange(e.target.value)}
+                        placeholder="กรอกชื่อ Organization หรือวาง URL..."
+                        autoComplete="organization"
+                        required
+                        className="w-full h-10 pl-10 pr-3 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 2. Project */}
+                  <div>
+                    <label className="block text-caption-mono uppercase text-body mb-1.5">
+                      2. PROJECT NAME
+                    </label>
+                    <div className="relative">
+                      <FolderKanban className="w-4 h-4 text-mute absolute left-3.5 top-3" />
+                      <input
+                        type="text"
+                        value={project}
+                        onChange={(e) => setProject(e.target.value)}
+                        placeholder="กรอกชื่อ Project..."
+                        required
+                        className="w-full h-10 pl-10 pr-3 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 3. Personal Access Token (PAT) */}
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
+                      <label className="block text-caption-mono uppercase text-body">
+                        3. PERSONAL ACCESS TOKEN (เฉพาะสิทธิ์ READ เท่านั้น)
+                      </label>
+                      <a
+                        href="https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops&tabs=Windows"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-caption-mono text-link hover:underline"
+                      >
+                        วิธีสร้าง Token (Read-Only) ↗
+                      </a>
+                    </div>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-mute absolute left-3.5 top-3" />
+                      <input
+                        type={showPat ? 'text' : 'password'}
+                        value={pat}
+                        onChange={(e) => setPat(e.target.value)}
+                        placeholder="กรอก Personal Access Token (Read-only)..."
+                        required
+                        className="w-full h-10 pl-10 pr-10 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPat((v) => !v)}
+                        className="absolute right-3 top-2.5 text-mute hover:text-ink"
+                        title={showPat ? 'ซ่อน Token' : 'แสดง Token'}
+                      >
+                        {showPat ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Remember Me Checkbox + Clear Saved Button */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+                    <label className="inline-flex items-start sm:items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                        className="w-4 h-4 mt-0.5 sm:mt-0 rounded-xs border-hairline text-ink focus:ring-0 accent-black shrink-0"
+                      />
+                      <span className="text-body-sm text-ink">
+                        จำค่าไว้ในเครื่องนี้
+                      </span>
+                    </label>
+
+                    {hasRemembered && (
+                      <button
+                        type="button"
+                        onClick={handleClearSaved}
+                        className="text-caption-mono text-error-deep hover:underline inline-flex items-center gap-1 shrink-0 self-end sm:self-auto"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>ล้างค่าที่จำไว้</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Submit Button */}
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full h-10 px-5 rounded-sm bg-primary hover:bg-ink/90 text-on-primary text-body-sm-strong inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                  >
+                    {submitting ? (
+                      <>
+                        <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                        <span>กำลังเชื่อมต่อ Azure DevOps...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>เข้าสู่ระบบด้วย Read-Only Token</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                </form>
               )}
-            </button>
-          </form>
+            </div>
+          </div>
         </div>
       </main>
 
       <footer className="py-4 px-4 text-center text-caption-mono text-mute border-t border-hairline bg-canvas">
-        ข้อมูลการเข้าสู่ระบบจะถูกจดจำไว้ใน LocalStorage ของเบราว์เซอร์เครื่องนี้
+        ข้อมูล CSV และ Token จะถูกประมวลผลบนเบราว์เซอร์ของคุณอย่างปลอดภัย
       </footer>
     </div>
   );

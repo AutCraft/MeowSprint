@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   RefreshCw,
   ExternalLink,
@@ -10,13 +10,20 @@ import {
   Layers,
   Users,
   Download,
+  Upload,
   AlertCircle,
+  AlertTriangle,
   Calendar,
   ArrowUpRight,
   ArrowLeftRight,
   LogOut,
   Lightbulb,
   LightbulbOff,
+  PieChart,
+  BarChart3,
+  User,
+  FileWarning,
+  X,
 } from 'lucide-react';
 import TeamScheduleView, {
   DelayBadge,
@@ -28,68 +35,85 @@ import SprintReportView from './components/SprintReportView.jsx';
 import PullRequestsView from './components/PullRequestsView.jsx';
 import LoginView from './components/LoginView.jsx';
 import SlidingTabs from './components/SlidingTabs.jsx';
+import MemberProfileModal from './components/MemberProfileModal.jsx';
+import AIChatBot from './components/AIChatBot.jsx';
 import {
   loadActiveSession,
   clearActiveSession,
+  saveCsvSession,
   apiFetch,
   copyTextToClipboard,
 } from './utils/auth.js';
+import {
+  getStateCategory,
+  getDetailedStateCategory,
+  getStateBadgeStyle,
+  isExecuteTestTask,
+  isIncompleteTaskOrBug,
+  getIncompleteReasons,
+  formatDateShort,
+  formatNumber,
+} from './utils/workItemHelpers.js';
+import { parseWorkItemsFromCsv } from './utils/csvParser.js';
 import logoImg from './img/Logo.png';
 
-const DONE_STATES = new Set(['Done', 'Closed', 'Resolved', 'Completed']);
-const ACTIVE_STATES = new Set([
-  'In Progress',
-  'Active',
-  'Code Review',
-  'Committed',
-  'Ready for Test',
-  'Testing',
-  'In Review',
-]);
+/**
+ * SVG Donut Chart component following the MeowSprint Design System
+ */
+function DonutChart({ segments = [], size = 168, strokeWidth = 22, centerLabel, centerSubLabel }) {
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const total = segments.reduce((sum, s) => sum + (s.value || 0), 0);
 
-function getStateCategory(state) {
-  if (!state) return 'todo';
-  if (DONE_STATES.has(state)) return 'done';
-  if (ACTIVE_STATES.has(state)) return 'active';
-  if (state === 'Removed') return 'removed';
-  return 'todo';
-}
+  let cumulativeOffset = 0;
 
-function getStateBadgeStyle(state) {
-  const cat = getStateCategory(state);
-  if (cat === 'done') {
-    return 'bg-link-bg-soft text-link-deep border border-link/20';
-  }
-  if (state === 'Code Review' || state === 'In Review') {
-    return 'bg-violet-soft text-violet-deep border border-violet/20';
-  }
-  if (cat === 'active') {
-    return 'bg-warning-soft text-warning-deep border border-warning/25';
-  }
-  if (cat === 'removed') {
-    return 'bg-error-soft text-error-deep border border-error/20';
-  }
-  return 'bg-canvas-soft-2 text-body border border-hairline';
-}
-
-function getTypeBadgeStyle(type) {
-  return getWorkItemTypeMeta(type).badgeClass;
-}
-
-function formatDateShort(dateStr) {
-  if (!dateStr) return '—';
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('th-TH', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-}
-
-function formatNumber(n) {
-  if (!n && n !== 0) return '0';
-  return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '');
+  return (
+    <div className="relative inline-flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="transparent"
+          stroke="var(--border-hairline)"
+          strokeWidth={strokeWidth}
+        />
+        {total > 0 &&
+          segments.map((seg, idx) => {
+            if (!seg.value || seg.value <= 0) return null;
+            const fraction = seg.value / total;
+            const dashLength = fraction * circumference;
+            const dashOffset = -cumulativeOffset;
+            cumulativeOffset += dashLength;
+            return (
+              <circle
+                key={seg.key || idx}
+                cx={size / 2}
+                cy={size / 2}
+                r={radius}
+                fill="transparent"
+                stroke={seg.color}
+                strokeWidth={strokeWidth}
+                strokeDasharray={`${dashLength} ${circumference - dashLength}`}
+                strokeDashoffset={dashOffset}
+                strokeLinecap="butt"
+                className="transition-all duration-500"
+              />
+            );
+          })}
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-3 pointer-events-none">
+        <span className="text-display-sm text-ink font-mono leading-none">
+          {centerLabel}
+        </span>
+        {centerSubLabel && (
+          <span className="text-caption-mono uppercase text-mute mt-1">
+            {centerSubLabel}
+          </span>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export default function App() {
@@ -101,14 +125,29 @@ export default function App() {
       project: active?.project || '',
     };
   });
+
+  // Multi-team selection state
   const [teams, setTeams] = useState([]);
-  const [selectedTeam, setSelectedTeam] = useState(
-    () => localStorage.getItem('ado_selected_team') || ''
-  );
+  const [selectedTeams, setSelectedTeams] = useState(() => {
+    try {
+      const saved = localStorage.getItem('ado_selected_teams');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+      const single = localStorage.getItem('ado_selected_team');
+      if (single) return [single];
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const [teamDropdownOpen, setTeamDropdownOpen] = useState(false);
+  const teamDropdownRef = useRef(null);
+
   const [iterations, setIterations] = useState([]);
   const [selectedIterationPath, setSelectedIterationPath] = useState('');
   const [compareIterationPath, setCompareIterationPath] = useState('');
-  const [filterByTeamArea, setFilterByTeamArea] = useState(true);
 
   const [sprintData, setSprintData] = useState({
     items: [],
@@ -131,6 +170,37 @@ export default function App() {
   const [loadingCompare, setLoadingCompare] = useState(false);
   const [error, setError] = useState(null);
 
+  // Selectable Holidays map: { 'YYYY-MM-DD': true (holiday) | false (working day override) }
+  const [customHolidaysMap, setCustomHolidaysMap] = useState(() => {
+    try {
+      const raw = localStorage.getItem('meowsprint_custom_holidays');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const handleToggleHolidayDate = useCallback((isoDate, isNowHoliday) => {
+    setCustomHolidaysMap((prev) => {
+      const next = { ...prev, [isoDate]: isNowHoliday };
+      try {
+        localStorage.setItem('meowsprint_custom_holidays', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const handleResetCustomHolidays = useCallback(() => {
+    setCustomHolidaysMap({});
+    try {
+      localStorage.removeItem('meowsprint_custom_holidays');
+    } catch {
+      // ignore
+    }
+  }, []);
+
   // UI View & Filter states
   // 'overview' | 'schedule' | 'prs' | 'compare' | 'hierarchy' | 'workload' | 'table' | 'report'
   const [activeTab, setActiveTab] = useState('overview');
@@ -138,10 +208,26 @@ export default function App() {
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [stateFilter, setStateFilter] = useState('ALL');
   const [assigneeFilter, setAssigneeFilter] = useState('ALL');
+  const [incompleteOnlyFilter, setIncompleteOnlyFilter] = useState(false);
   const [expandedPbis, setExpandedPbis] = useState(() => new Set());
+  const [expandedExecuteTests, setExpandedExecuteTests] = useState(() => new Set());
   const [copiedReport, setCopiedReport] = useState(false);
+  const [selectedProfileMember, setSelectedProfileMember] = useState(null);
 
-  // Manual Dark Mode state (persisted in localStorage, decoupled from browser)
+  const csvFileInputRef = useRef(null);
+
+  // Close multi-team dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (teamDropdownRef.current && !teamDropdownRef.current.contains(e.target)) {
+        setTeamDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Manual Dark Mode state
   const [isDarkMode, setIsDarkMode] = useState(() => {
     try {
       if (typeof window !== 'undefined') {
@@ -178,7 +264,6 @@ export default function App() {
     }
   }, [isDarkMode]);
 
-  // Dynamically update browser tab title based on MeowSprint & active Project
   useEffect(() => {
     if (session && config.project) {
       document.title = `MeowSprint · ${config.project}`;
@@ -190,26 +275,110 @@ export default function App() {
   const handleLogout = useCallback(() => {
     clearActiveSession();
     try {
-      localStorage.clear();
       sessionStorage.clear();
     } catch {
       // ignore
     }
-    setIsDarkMode(false);
-    document.documentElement.classList.remove('dark');
-    document.documentElement.setAttribute('data-theme', 'light');
-
     setSession(null);
     setTeams([]);
+    setSelectedTeams([]);
     setIterations([]);
     setSelectedIterationPath('');
     setCompareIterationPath('');
     setError(null);
   }, []);
 
+  const selectedTeamLabel = useMemo(() => {
+    if (selectedTeams.length === 0) return 'ยังไม่ได้เลือกทีม';
+    if (selectedTeams.length === 1) return selectedTeams[0];
+    if (selectedTeams.length === teams.length && teams.length > 1) {
+      return `ทุกทีมรวมกัน (${teams.length} ทีม)`;
+    }
+    return `${selectedTeams.length} ทีม (${selectedTeams.join(', ')})`;
+  }, [selectedTeams, teams.length]);
+
+  const primaryTeamName = selectedTeams[0] || '';
+
+  const toggleSelectTeam = (teamName) => {
+    setSelectedTeams((prev) => {
+      const exists = prev.includes(teamName);
+      let next;
+      if (exists) {
+        if (prev.length <= 1) return prev; // keep at least 1 team selected
+        next = prev.filter((t) => t !== teamName);
+      } else {
+        next = [...prev, teamName];
+      }
+      try {
+        localStorage.setItem('ado_selected_teams', JSON.stringify(next));
+        localStorage.setItem('ado_selected_team', next[0] || '');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const selectAllTeams = () => {
+    const allNames = teams.map((t) => t.name);
+    setSelectedTeams(allNames);
+    try {
+      localStorage.setItem('ado_selected_teams', JSON.stringify(allNames));
+      localStorage.setItem('ado_selected_team', allNames[0] || '');
+    } catch {
+      // ignore
+    }
+  };
+
+  // Re-upload CSV directly from top header when in CSV mode
+  const handleReuploadCsv = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseWorkItemsFromCsv(text, file.name);
+      if (!parsed.items || parsed.items.length === 0) {
+        setError('ไม่พบรายการการ์ดในไฟล์ CSV ที่อัปโหลด');
+        return;
+      }
+      const newSession = saveCsvSession(parsed);
+      setConfig({ org: newSession.org, project: newSession.project });
+      setTeams(parsed.teams || []);
+      const defaultTeams = (parsed.teams || []).map((t) => t.name);
+      setSelectedTeams(defaultTeams);
+      setIterations(parsed.iterations || []);
+      setSelectedIterationPath(parsed.iterations?.[0]?.path || 'CSV Sprint');
+      setCompareIterationPath(
+        parsed.iterations?.[1]?.path || parsed.iterations?.[0]?.path || 'CSV Sprint'
+      );
+      setSession(newSession);
+      setError(null);
+    } catch (err) {
+      setError(err.message || 'เกิดข้อผิดพลาดในการอ่านไฟล์ CSV');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
   // 1. Load config & teams when session is active
   useEffect(() => {
     if (!session) return;
+
+    if (session.mode === 'csv' && session.csvData) {
+      const csvData = session.csvData;
+      setConfig({ org: session.org, project: session.project });
+      const csvTeams = csvData.teams || [{ id: 'csv-team', name: 'CSV Team' }];
+      setTeams(csvTeams);
+      setSelectedTeams(csvTeams.map((t) => t.name));
+      const csvIters = csvData.iterations || [];
+      setIterations(csvIters);
+      if (csvIters.length > 0) {
+        setSelectedIterationPath(csvIters[0].path);
+        setCompareIterationPath(csvIters[1]?.path || csvIters[0].path);
+      }
+      return;
+    }
+
     let cancelled = false;
     async function init() {
       setLoadingTeams(true);
@@ -220,8 +389,11 @@ export default function App() {
         if (cancelled) return;
         const list = teamsRes.teams || [];
         setTeams(list);
-        if (list.length > 0 && !list.some((t) => t.name === selectedTeam)) {
-          setSelectedTeam(list[0].name);
+        if (list.length > 0) {
+          setSelectedTeams((prev) => {
+            const valid = prev.filter((name) => list.some((t) => t.name === name));
+            return valid.length > 0 ? valid : [list[0].name];
+          });
         }
       } catch (err) {
         if (!cancelled) setError(err.message);
@@ -235,10 +407,9 @@ export default function App() {
     };
   }, [session]);
 
-  // 2. Load iterations when team or session changes
+  // 2. Load iterations when primaryTeamName or session changes (ADO mode)
   useEffect(() => {
-    if (!session || !selectedTeam) return;
-    localStorage.setItem('ado_selected_team', selectedTeam);
+    if (!session || session.mode === 'csv' || !primaryTeamName) return;
     let cancelled = false;
 
     async function loadTeamIterations() {
@@ -246,7 +417,7 @@ export default function App() {
       setError(null);
       try {
         const data = await apiFetch(
-          `/api/iterations?team=${encodeURIComponent(selectedTeam)}`
+          `/api/iterations?team=${encodeURIComponent(primaryTeamName)}`
         );
         if (cancelled) return;
 
@@ -255,15 +426,22 @@ export default function App() {
 
         const currentIdx = list.findIndex((i) => i.timeFrame === 'current');
         const primaryIter = currentIdx >= 0 ? list[currentIdx] : list[0];
-        // Pick the previous sprint right after currentIdx as default compare sprint
         const prevIter =
           currentIdx >= 0 && list[currentIdx + 1]
             ? list[currentIdx + 1]
             : list[1] || list[0];
 
         if (primaryIter) {
-          setSelectedIterationPath(primaryIter.path);
-          setCompareIterationPath(prevIter ? prevIter.path : primaryIter.path);
+          setSelectedIterationPath((prev) =>
+            list.some((it) => it.path === prev) ? prev : primaryIter.path
+          );
+          setCompareIterationPath((prev) =>
+            list.some((it) => it.path === prev)
+              ? prev
+              : prevIter
+              ? prevIter.path
+              : primaryIter.path
+          );
         } else {
           setSelectedIterationPath('');
           setCompareIterationPath('');
@@ -285,7 +463,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [session, selectedTeam]);
+  }, [session, primaryTeamName]);
 
   const currentIterationObj = useMemo(
     () => iterations.find((i) => i.path === selectedIterationPath) || null,
@@ -300,15 +478,48 @@ export default function App() {
   // 3. Load primary sprint work items + capacities
   const fetchSprintItems = useCallback(async () => {
     if (!session || !selectedIterationPath) return;
+
+    if (session.mode === 'csv' && session.csvData) {
+      const allItems = session.csvData.items || [];
+      const filtered = allItems.filter((it) => {
+        const matchIter =
+          !selectedIterationPath ||
+          it.iterationPath === selectedIterationPath ||
+          iterations.length <= 1;
+        const matchTeam =
+          selectedTeams.length === 0 ||
+          selectedTeams.length === teams.length ||
+          selectedTeams.some((tName) => {
+            const areaSegment =
+              String(it.areaPath || '')
+                .split('\\')
+                .pop() || 'Default Team';
+            return areaSegment === tName;
+          });
+        return matchIter && matchTeam;
+      });
+      setSprintData({
+        items: filtered,
+        externalParents: session.csvData.externalParents || [],
+        capacities: session.csvData.capacities || [],
+        teamDaysOff: session.csvData.teamDaysOff || [],
+        totalCount: filtered.length,
+      });
+      return;
+    }
+
+    if (selectedTeams.length === 0) return;
+
     setLoadingItems(true);
     setError(null);
     try {
       const iterObj = iterations.find((i) => i.path === selectedIterationPath);
       const params = new URLSearchParams({
-        team: selectedTeam,
+        team: selectedTeams[0],
+        teams: selectedTeams.join(','),
         iterationPath: selectedIterationPath,
         iterationId: iterObj?.id || '',
-        filterByTeamArea: String(filterByTeamArea),
+        filterByTeamArea: 'true',
       });
       const data = await apiFetch(`/api/sprint-items?${params.toString()}`);
       const rawItems = data.items || [];
@@ -324,14 +535,13 @@ export default function App() {
         totalCount: data.totalCount || 0,
       });
 
-      // Keep PBIs collapsed by default in Overview
       setExpandedPbis(new Set());
     } catch (err) {
       setError(err.message);
     } finally {
       setLoadingItems(false);
     }
-  }, [session, selectedTeam, selectedIterationPath, filterByTeamArea, iterations]);
+  }, [session, selectedTeams, teams.length, selectedIterationPath, iterations]);
 
   useEffect(() => {
     fetchSprintItems();
@@ -340,14 +550,37 @@ export default function App() {
   // 4. Load comparison sprint work items + capacities
   const fetchCompareSprintItems = useCallback(async () => {
     if (!session || !compareIterationPath) return;
+
+    if (session.mode === 'csv' && session.csvData) {
+      const allItems = session.csvData.items || [];
+      const filtered = allItems.filter((it) => {
+        const matchIter =
+          !compareIterationPath ||
+          it.iterationPath === compareIterationPath ||
+          iterations.length <= 1;
+        return matchIter;
+      });
+      setCompareSprintData({
+        items: filtered,
+        externalParents: session.csvData.externalParents || [],
+        capacities: [],
+        teamDaysOff: [],
+        totalCount: filtered.length,
+      });
+      return;
+    }
+
+    if (selectedTeams.length === 0) return;
+
     setLoadingCompare(true);
     try {
       const iterObj = iterations.find((i) => i.path === compareIterationPath);
       const params = new URLSearchParams({
-        team: selectedTeam,
+        team: selectedTeams[0],
+        teams: selectedTeams.join(','),
         iterationPath: compareIterationPath,
         iterationId: iterObj?.id || '',
-        filterByTeamArea: String(filterByTeamArea),
+        filterByTeamArea: 'true',
       });
       const data = await apiFetch(`/api/sprint-items?${params.toString()}`);
       const rawCompareItems = data.items || [];
@@ -367,7 +600,7 @@ export default function App() {
     } finally {
       setLoadingCompare(false);
     }
-  }, [session, selectedTeam, compareIterationPath, filterByTeamArea, iterations]);
+  }, [session, selectedTeams, compareIterationPath, iterations]);
 
   useEffect(() => {
     fetchCompareSprintItems();
@@ -379,6 +612,8 @@ export default function App() {
     const total = items.length;
     let doneCount = 0;
     let activeCount = 0;
+    let reviewCount = 0;
+    let inProgressOnlyCount = 0;
     let todoCount = 0;
 
     let plannedEffort = 0;
@@ -386,22 +621,42 @@ export default function App() {
     let actualEffort = 0;
     let remainingWork = 0;
 
+    const incompleteItems = [];
     const byType = {};
     const byState = {};
     const byAssigneeMap = new Map();
 
     for (const item of items) {
       const cat = getStateCategory(item.state);
-      if (cat === 'done') doneCount++;
-      else if (cat === 'active') activeCount++;
-      else todoCount++;
+      const detailedCat = getDetailedStateCategory(item.state);
 
-      plannedEffort += item.plannedEffort || 0;
-      if (cat === 'done') {
-        donePlannedEffort += item.plannedEffort || 0;
+      if (cat === 'done') doneCount++;
+      else if (cat === 'active') {
+        activeCount++;
+        if (detailedCat === 'review') reviewCount++;
+        else inProgressOnlyCount++;
+      } else {
+        todoCount++;
       }
-      actualEffort += item.actualEffort || 0;
-      remainingWork += item.remainingWork || 0;
+
+      const itemPlanned = item.plannedEffort || 0;
+      const itemActual = item.actualEffort || 0;
+      plannedEffort += itemPlanned;
+      if (cat === 'done') {
+        donePlannedEffort += itemPlanned;
+      } else {
+        // Deduct completed work from remaining hours
+        remainingWork += item.remainingWork || Math.max(0, itemPlanned - itemActual);
+      }
+      actualEffort += itemActual;
+
+      // Incomplete data check: only Task & Bug missing Assignee or Planned Effort
+      if (isIncompleteTaskOrBug(item)) {
+        incompleteItems.push({
+          ...item,
+          incompleteReasons: getIncompleteReasons(item),
+        });
+      }
 
       // By Type
       if (!byType[item.type]) {
@@ -417,8 +672,8 @@ export default function App() {
       }
       byType[item.type].total++;
       byType[item.type][cat === 'removed' ? 'todo' : cat]++;
-      byType[item.type].plannedEffort += item.plannedEffort || 0;
-      byType[item.type].actualEffort += item.actualEffort || 0;
+      byType[item.type].plannedEffort += itemPlanned;
+      byType[item.type].actualEffort += itemActual;
 
       // By State
       byState[item.state] = (byState[item.state] || 0) + 1;
@@ -433,8 +688,10 @@ export default function App() {
           total: 0,
           done: 0,
           active: 0,
+          review: 0,
           todo: 0,
           plannedEffort: 0,
+          doneEffort: 0,
           actualEffort: 0,
           remainingWork: 0,
           items: [],
@@ -442,12 +699,19 @@ export default function App() {
       }
       const member = byAssigneeMap.get(assigneeKey);
       member.total++;
-      if (cat === 'done') member.done++;
-      else if (cat === 'active') member.active++;
-      else member.todo++;
-      member.plannedEffort += item.plannedEffort || 0;
-      member.actualEffort += item.actualEffort || 0;
-      member.remainingWork += item.remainingWork || 0;
+      if (cat === 'done') {
+        member.done++;
+        member.doneEffort += itemPlanned;
+      } else if (cat === 'active') {
+        member.active++;
+        if (detailedCat === 'review') member.review++;
+        member.remainingWork += item.remainingWork || Math.max(0, itemPlanned - itemActual);
+      } else {
+        member.todo++;
+        member.remainingWork += item.remainingWork || itemPlanned;
+      }
+      member.plannedEffort += itemPlanned;
+      member.actualEffort += itemActual;
       member.items.push(item);
     }
 
@@ -457,7 +721,9 @@ export default function App() {
         ? Math.round((donePlannedEffort / plannedEffort) * 100)
         : completionRate;
 
-    const pbiItems = items.filter((i) => i.type === 'Product Backlog Item');
+    const pbiItems = items.filter(
+      (i) => getWorkItemTypeMeta(i.type).category === 'pbi'
+    );
     const pbiDone = pbiItems.filter(
       (i) => getStateCategory(i.state) === 'done'
     ).length;
@@ -467,21 +733,32 @@ export default function App() {
       (i) => getStateCategory(i.state) === 'done'
     ).length;
 
-    const testItems = items.filter((i) => i.type?.includes('Test Scenario'));
+    const testItems = items.filter(
+      (i) => getWorkItemTypeMeta(i.type).category === 'test'
+    );
     const testDone = testItems.filter(
+      (i) => getStateCategory(i.state) === 'done'
+    ).length;
+
+    const taskItems = items.filter(
+      (i) => getWorkItemTypeMeta(i.type).category === 'task'
+    );
+    const taskDone = taskItems.filter(
       (i) => getStateCategory(i.state) === 'done'
     ).length;
 
     const assignees = Array.from(byAssigneeMap.values()).sort((a, b) => {
       if (a.name === 'Unassigned') return 1;
       if (b.name === 'Unassigned') return -1;
-      return b.total - a.total;
+      return b.plannedEffort - a.plannedEffort || b.total - a.total;
     });
 
     return {
       total,
       doneCount,
       activeCount,
+      reviewCount,
+      inProgressOnlyCount,
       todoCount,
       completionRate,
       plannedEffort,
@@ -489,12 +766,16 @@ export default function App() {
       actualEffort,
       remainingWork,
       effortCompletionRate,
+      incompleteCount: incompleteItems.length,
+      incompleteItems,
       pbiTotal: pbiItems.length,
       pbiDone,
       bugTotal: bugItems.length,
       bugDone,
       testTotal: testItems.length,
       testDone,
+      taskTotal: taskItems.length,
+      taskDone,
       byType: Object.values(byType).sort((a, b) => b.total - a.total),
       byState: Object.entries(byState)
         .map(([state, count]) => ({ state, count }))
@@ -503,7 +784,7 @@ export default function App() {
     };
   }, [sprintData.items]);
 
-  // Quick summary of Compare Sprint for the Hero / Overview banner
+  // Quick summary of Compare Sprint
   const compareQuickStats = useMemo(() => {
     const items = compareSprintData.items || [];
     const total = items.length;
@@ -514,7 +795,8 @@ export default function App() {
     return { total, done, pct, planned, actual };
   }, [compareSprintData.items]);
 
-  // Hierarchy tree (PBIs / Parents -> Children)
+  // Hierarchy tree (PBIs -> Children + ExecuteTest -> Test Cards)
+  // Fixed duplicate PBI bug by strictly keying parentMap and childItemsByParent by Number(id)
   const hierarchyGroups = useMemo(() => {
     const items = sprintData.items || [];
     const extParents = sprintData.externalParents || [];
@@ -535,41 +817,66 @@ export default function App() {
       );
     };
 
+    // 1. Register in-sprint PBIs by Number(id) only
     for (const item of items) {
-      if (isParentType(item.type)) {
-        parentMap.set(Number(item.id), { ...item, isExternal: false });
-        parentMap.set(String(item.id), { ...item, isExternal: false });
-      }
-    }
-    for (const ext of extParents) {
-      if (!parentMap.has(Number(ext.id))) {
-        parentMap.set(Number(ext.id), { ...ext, isExternal: true });
-        parentMap.set(String(ext.id), { ...ext, isExternal: true });
+      const numId = Number(item.id);
+      if (!Number.isNaN(numId) && isParentType(item.type)) {
+        parentMap.set(numId, { ...item, id: numId, isExternal: false });
       }
     }
 
-    // Also index any item in sprint or external parents that is referenced as a parent
+    // 2. Register external parents if not already in parentMap
+    for (const ext of extParents) {
+      const numId = Number(ext.id);
+      if (!Number.isNaN(numId) && !parentMap.has(numId)) {
+        parentMap.set(numId, { ...ext, id: numId, isExternal: true });
+      }
+    }
+
+    // 3. Map ExecuteTest tasks so Test cards whose parentId is an ExecuteTest task (or same PBI) can nest under it
+    const executeTestById = new Map();
     for (const item of items) {
+      if (isExecuteTestTask(item)) {
+        executeTestById.set(Number(item.id), item);
+      }
+    }
+
+    // 4. Register any parentId referenced by non-Test child cards as a PBI parent
+    for (const item of items) {
+      const numId = Number(item.id);
+      if (parentMap.has(numId)) continue;
+
       const pid = item.parentId ? Number(item.parentId) : null;
-      if (pid && !parentMap.has(pid)) {
+      if (!pid || Number.isNaN(pid)) continue;
+
+      // If this item's parent is an ExecuteTest task, don't create a fake PBI for the ExecuteTest task
+      if (executeTestById.has(pid)) continue;
+
+      if (!parentMap.has(pid)) {
         const foundInSprint = items.find((x) => Number(x.id) === pid);
         const foundInExt = extParents.find((x) => Number(x.id) === pid);
-        const pObj = foundInSprint || foundInExt || {
-          id: pid,
-          title: `PBI #${pid}`,
-          type: 'Product Backlog Item',
-          state: 'Active',
-          isExternal: true,
-          webUrl: item.webUrl ? item.webUrl.replace(/\d+$/, String(pid)) : null,
-        };
+        const pObj = foundInSprint
+          ? { ...foundInSprint, id: pid, isExternal: false }
+          : foundInExt
+          ? { ...foundInExt, id: pid, isExternal: true }
+          : {
+              id: pid,
+              title: `PBI #${pid}`,
+              type: 'Product Backlog Item',
+              state: 'Active',
+              isExternal: true,
+              webUrl: item.webUrl
+                ? item.webUrl.replace(/\d+$/, String(pid))
+                : null,
+            };
         parentMap.set(pid, pObj);
-        parentMap.set(String(pid), pObj);
       }
     }
 
+    // 5. Assign children to their PBI parent
     for (const item of items) {
       const iid = Number(item.id);
-      if (parentMap.has(iid) && !item.isExternal) {
+      if (parentMap.has(iid)) {
         if (!childItemsByParent.has(iid)) {
           childItemsByParent.set(iid, []);
         }
@@ -577,7 +884,22 @@ export default function App() {
       }
 
       const pid = item.parentId ? Number(item.parentId) : null;
-      if (pid) {
+      if (pid && executeTestById.has(pid)) {
+        // Its direct parent is an ExecuteTest task; place it in the same PBI group as that ExecuteTest task
+        const execTask = executeTestById.get(pid);
+        const pbiPid = execTask?.parentId ? Number(execTask.parentId) : null;
+        if (pbiPid && parentMap.has(pbiPid)) {
+          if (!childItemsByParent.has(pbiPid)) {
+            childItemsByParent.set(pbiPid, []);
+          }
+          childItemsByParent.get(pbiPid).push(item);
+        } else {
+          standaloneItems.push(item);
+        }
+        continue;
+      }
+
+      if (pid && parentMap.has(pid)) {
         if (!childItemsByParent.has(pid)) {
           childItemsByParent.set(pid, []);
         }
@@ -587,32 +909,70 @@ export default function App() {
       }
     }
 
+    // Helper to nest Test cards under ExecuteTest task within a list of cards
+    const nestExecuteTestCards = (cardList) => {
+      const execTasks = cardList.filter((c) => isExecuteTestTask(c));
+      if (execTasks.length === 0) {
+        return cardList.map((c) => ({ ...c, subTestCards: [] }));
+      }
+      const primaryExecTask = execTasks[0];
+      const subTestsByExecId = new Map();
+      for (const et of execTasks) {
+        subTestsByExecId.set(Number(et.id), []);
+      }
+
+      const topLevel = [];
+      for (const c of cardList) {
+        if (isExecuteTestTask(c)) {
+          topLevel.push(c);
+          continue;
+        }
+        const isTestCard = getWorkItemTypeMeta(c.type).category === 'test';
+        const cPid = c.parentId ? Number(c.parentId) : null;
+        if (cPid && subTestsByExecId.has(cPid)) {
+          subTestsByExecId.get(cPid).push(c);
+        } else if (isTestCard && primaryExecTask) {
+          subTestsByExecId.get(Number(primaryExecTask.id)).push(c);
+        } else {
+          topLevel.push(c);
+        }
+      }
+
+      return topLevel.map((c) => ({
+        ...c,
+        subTestCards: subTestsByExecId.get(Number(c.id)) || [],
+      }));
+    };
+
     const groups = [];
     for (const [pid, parent] of parentMap.entries()) {
-      const children = childItemsByParent.get(pid) || [];
-      if (parent.isExternal && children.length === 0) continue;
+      const rawChildren = childItemsByParent.get(pid) || [];
+      if (parent.isExternal && rawChildren.length === 0) continue;
 
-      const childDone = children.filter(
+      const structuredChildren = nestExecuteTestCards(rawChildren);
+
+      const childDone = rawChildren.filter(
         (c) => getStateCategory(c.state) === 'done'
       ).length;
-      const childPlanned = children.reduce(
+      const childPlanned = rawChildren.reduce(
         (acc, c) => acc + (c.plannedEffort || 0),
         0
       );
-      const childActual = children.reduce(
+      const childActual = rawChildren.reduce(
         (acc, c) => acc + (c.actualEffort || 0),
         0
       );
       const progress =
-        children.length > 0
-          ? Math.round((childDone / children.length) * 100)
+        rawChildren.length > 0
+          ? Math.round((childDone / rawChildren.length) * 100)
           : getStateCategory(parent.state) === 'done'
           ? 100
           : 0;
 
       groups.push({
         parent,
-        children,
+        children: rawChildren,
+        structuredChildren,
         childDone,
         childPlanned,
         childActual,
@@ -627,12 +987,15 @@ export default function App() {
       return b.children.length - a.children.length;
     });
 
-    return { groups, standaloneItems };
+    const structuredStandalone = nestExecuteTestCards(standaloneItems);
+
+    return { groups, standaloneItems, structuredStandalone };
   }, [sprintData.items, sprintData.externalParents]);
 
   // Filtered items for Table & Search
   const filteredItems = useMemo(() => {
     return (sprintData.items || []).filter((item) => {
+      if (incompleteOnlyFilter && !isIncompleteTaskOrBug(item)) return false;
       if (typeFilter !== 'ALL' && item.type !== typeFilter) return false;
       if (stateFilter !== 'ALL' && item.state !== stateFilter) return false;
       if (assigneeFilter !== 'ALL') {
@@ -642,11 +1005,13 @@ export default function App() {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchId = String(item.id).includes(q);
-        const matchTitle = item.title.toLowerCase().includes(q);
+        const matchTitle = (item.title || '').toLowerCase().includes(q);
         const matchAssignee = (item.assignedTo?.name || '')
           .toLowerCase()
           .includes(q);
-        const matchTag = item.tags.some((t) => t.toLowerCase().includes(q));
+        const matchTag = (item.tags || []).some((t) =>
+          t.toLowerCase().includes(q)
+        );
         if (!matchId && !matchTitle && !matchAssignee && !matchTag)
           return false;
       }
@@ -654,13 +1019,14 @@ export default function App() {
     });
   }, [
     sprintData.items,
+    incompleteOnlyFilter,
     typeFilter,
     stateFilter,
     assigneeFilter,
     searchQuery,
   ]);
 
-  // Auto-generated Markdown Sprint Summary Report (including comparison!)
+  // Auto-generated Markdown Sprint Summary Report
   const markdownReport = useMemo(() => {
     const sprintName = currentIterationObj?.name || selectedIterationPath;
     const compareName = compareIterationObj?.name || compareIterationPath;
@@ -678,7 +1044,7 @@ export default function App() {
     );
 
     const lines = [
-      `# สรุปผลงาน Sprint: ${sprintName} — Team ${selectedTeam}`,
+      `# สรุปผลงาน Sprint: ${sprintName} — Team ${selectedTeamLabel}`,
       `> **Project:** ${config.project} (${config.org})`,
       `> **Iteration Path:** \`${selectedIterationPath}\``,
       `> **ระยะเวลา Sprint:** ${startStr} – ${endStr}`,
@@ -686,9 +1052,11 @@ export default function App() {
       `## 1. ภาพรวมความสำเร็จ (Sprint Metrics & Comparison vs ${compareName})`,
       `- **การ์ดทั้งหมด (Total Work Items):** ${analytics.total} รายการ (เทียบกับ ${compareName}: ${compareQuickStats.total} รายการ)`,
       `- **ดำเนินการเสร็จสิ้น (Completed):** ${analytics.doneCount} รายการ (${analytics.completionRate}%) vs ${compareName}: ${compareQuickStats.done} รายการ (${compareQuickStats.pct}%)`,
-      `- **กำลังดำเนินการ (In Progress / Review):** ${analytics.activeCount} รายการ`,
+      `- **ติด Code Review (In Review):** ${analytics.reviewCount} รายการ`,
+      `- **กำลังดำเนินการ (In Progress):** ${analytics.inProgressOnlyCount} รายการ`,
       `- **รอดำเนินการ (To Do / New):** ${analytics.todoCount} รายการ`,
-      `- **Effort รวม (Planned / Actual / Remaining):** Planned ${formatNumber(analytics.plannedEffort)} hrs · Actual ${formatNumber(analytics.actualEffort)} hrs · Remaining ${formatNumber(analytics.remainingWork)} hrs (เทียบกับ ${compareName}: Planned ${formatNumber(compareQuickStats.planned)} hrs / Actual ${formatNumber(compareQuickStats.actual)} hrs)`,
+      `- **การ์ดข้อมูลไม่ครบ (Task/Bug):** ${analytics.incompleteCount} รายการ`,
+      `- **Effort รวม (Planned / Actual / Remaining):** Planned ${formatNumber(analytics.plannedEffort)} hrs · Actual ${formatNumber(analytics.actualEffort)} hrs · Remaining ${formatNumber(analytics.remainingWork)} hrs`,
       '',
       `## 2. สัดส่วนแยกตามประเภทการ์ด (Work Item Types)`,
       ...analytics.byType.map(
@@ -732,7 +1100,7 @@ export default function App() {
     compareIterationObj,
     selectedIterationPath,
     compareIterationPath,
-    selectedTeam,
+    selectedTeamLabel,
     config,
     sprintData.items,
     analytics,
@@ -796,52 +1164,35 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `sprint-summary-${selectedTeam}-${(currentIterationObj?.name || 'sprint').replace(/\s+/g, '_')}.csv`;
+    a.download = `sprint-summary-${(selectedTeams[0] || 'team').replace(/\s+/g, '_')}-${(currentIterationObj?.name || 'sprint').replace(/\s+/g, '_')}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   const toggleExpandPbi = (id) => {
+    const numId = Number(id);
     setExpandedPbis((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(numId)) next.delete(numId);
+      else next.add(numId);
       return next;
     });
   };
 
-  const overviewPbiGroups = useMemo(
-    () => hierarchyGroups.groups.slice(0, 6),
-    [hierarchyGroups.groups]
-  );
-
-  const isAllOverviewPbisExpanded = useMemo(
-    () =>
-      overviewPbiGroups.length > 0 &&
-      overviewPbiGroups.every((g) => expandedPbis.has(g.parent.id)),
-    [overviewPbiGroups, expandedPbis]
-  );
-
-  const toggleAllOverviewPbisSwitch = () => {
-    if (isAllOverviewPbisExpanded) {
-      setExpandedPbis((prev) => {
-        const next = new Set(prev);
-        for (const g of overviewPbiGroups) next.delete(g.parent.id);
-        return next;
-      });
-    } else {
-      setExpandedPbis((prev) => {
-        const next = new Set(prev);
-        for (const g of overviewPbiGroups) next.add(g.parent.id);
-        return next;
-      });
-    }
+  const toggleExpandExecuteTest = (id) => {
+    const numId = Number(id);
+    setExpandedExecuteTests((prev) => {
+      const next = new Set(prev);
+      if (next.has(numId)) next.delete(numId);
+      else next.add(numId);
+      return next;
+    });
   };
 
   const isAllHierarchyPbisExpanded = useMemo(
     () =>
       hierarchyGroups.groups.length > 0 &&
-      hierarchyGroups.groups.every((g) => expandedPbis.has(g.parent.id)),
+      hierarchyGroups.groups.every((g) => expandedPbis.has(Number(g.parent.id))),
     [hierarchyGroups.groups, expandedPbis]
   );
 
@@ -849,7 +1200,9 @@ export default function App() {
     if (isAllHierarchyPbisExpanded) {
       setExpandedPbis(new Set());
     } else {
-      setExpandedPbis(new Set(hierarchyGroups.groups.map((g) => g.parent.id)));
+      setExpandedPbis(
+        new Set(hierarchyGroups.groups.map((g) => Number(g.parent.id)))
+      );
     }
   };
 
@@ -864,6 +1217,97 @@ export default function App() {
     { id: 'report', label: 'Report' },
   ];
 
+  // Donut Chart Segments for Overview
+  const statusDonutSegments = useMemo(
+    () => [
+      {
+        key: 'done',
+        label: 'เสร็จสิ้น (Done)',
+        value: analytics.doneCount,
+        color: '#10b981', // Green
+        badgeClass: 'bg-success-soft text-success-deep border-success/30',
+        dotClass: 'bg-success',
+      },
+      {
+        key: 'review',
+        label: 'Review',
+        value: analytics.reviewCount,
+        color: '#f59e0b', // Orange
+        badgeClass: 'bg-warning-soft text-warning-deep border-warning/30',
+        dotClass: 'bg-warning',
+      },
+      {
+        key: 'progress',
+        label: 'กำลังทำ (In Progress)',
+        value: analytics.inProgressOnlyCount,
+        color: '#0070f3', // Blue
+        badgeClass: 'bg-link-bg-soft text-link-deep border-link/30',
+        dotClass: 'bg-link',
+      },
+      {
+        key: 'todo',
+        label: 'รอดำเนินการ (To Do)',
+        value: analytics.todoCount,
+        color: '#9ca3af', // Gray
+        badgeClass: 'bg-canvas-soft-2 text-body border-hairline',
+        dotClass: 'bg-hairline-strong',
+      },
+    ],
+    [
+      analytics.doneCount,
+      analytics.reviewCount,
+      analytics.inProgressOnlyCount,
+      analytics.todoCount,
+    ]
+  );
+
+  const typeDonutSegments = useMemo(
+    () => [
+      {
+        key: 'task',
+        label: 'Task (งานพัฒนา)',
+        value: analytics.taskTotal,
+        done: analytics.taskDone,
+        color: '#0070f3',
+        dotClass: 'bg-link',
+      },
+      {
+        key: 'bug',
+        label: 'Bug (บั๊ก/แก้ไข)',
+        value: analytics.bugTotal,
+        done: analytics.bugDone,
+        color: '#e5484d',
+        dotClass: 'bg-error',
+      },
+      {
+        key: 'test',
+        label: 'Test (ทดสอบ QA)',
+        value: analytics.testTotal,
+        done: analytics.testDone,
+        color: '#7c3aed',
+        dotClass: 'bg-violet',
+      },
+      {
+        key: 'pbi',
+        label: 'PBI (Backlog Item)',
+        value: analytics.pbiTotal,
+        done: analytics.pbiDone,
+        color: '#06b6d4',
+        dotClass: 'bg-cyan',
+      },
+    ],
+    [
+      analytics.taskTotal,
+      analytics.taskDone,
+      analytics.bugTotal,
+      analytics.bugDone,
+      analytics.testTotal,
+      analytics.testDone,
+      analytics.pbiTotal,
+      analytics.pbiDone,
+    ]
+  );
+
   if (!session) {
     return (
       <LoginView
@@ -871,9 +1315,7 @@ export default function App() {
           setConfig({ org: newSession.org, project: newSession.project });
           if (initialTeams && initialTeams.length > 0) {
             setTeams(initialTeams);
-            if (!initialTeams.some((t) => t.name === selectedTeam)) {
-              setSelectedTeam(initialTeams[0].name);
-            }
+            setSelectedTeams([initialTeams[0].name]);
           }
           setSession(newSession);
         }}
@@ -883,7 +1325,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-canvas-soft text-ink flex flex-col">
-      {/* Sticky Top Nav-Bar + Mobile/Tablet Scrollable Tab Strip (hidden in print/PDF) */}
+      {/* Sticky Top Nav-Bar */}
       <header className="sticky top-0 z-30 bg-canvas/95 backdrop-blur-md border-b border-hairline print:hidden">
         <div className="h-14 sm:h-16 px-3.5 sm:px-6 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -897,8 +1339,8 @@ export default function App() {
               <span className="text-body-sm-strong text-ink truncate max-w-[115px] xs:max-w-[160px] sm:max-w-none">
                 {config.project}
               </span>
-              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-body truncate max-w-[140px] md:max-w-none">
-                {selectedTeam}
+              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-body truncate max-w-[160px] md:max-w-[240px]">
+                {selectedTeamLabel}
               </span>
               {currentIterationObj && (
                 <span className="hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-link-bg-soft/60 text-link-deep text-caption-mono shrink-0">
@@ -920,20 +1362,38 @@ export default function App() {
 
           {/* Right Nav CTAs */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <input
+              ref={csvFileInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              onChange={handleReuploadCsv}
+              className="hidden"
+            />
             <button
-              onClick={() => {
-                fetchSprintItems();
-                fetchCompareSprintItems();
-              }}
-              disabled={loadingItems}
-              title="Refresh data from Azure Boards"
-              className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              onClick={() => csvFileInputRef.current?.click()}
+              title="อัปโหลดไฟล์ CSV ใหม่"
+              className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors"
             >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${loadingItems ? 'animate-spin text-link' : ''}`}
-              />
-              <span className="hidden sm:inline">Sync</span>
+              <Upload className="w-3.5 h-3.5 text-link" />
+              <span className="hidden sm:inline">Upload CSV</span>
             </button>
+
+            {session.mode !== 'csv' && (
+              <button
+                onClick={() => {
+                  fetchSprintItems();
+                  fetchCompareSprintItems();
+                }}
+                disabled={loadingItems}
+                title="Refresh data from Azure Boards"
+                className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${loadingItems ? 'animate-spin text-link' : ''}`}
+                />
+                <span className="hidden sm:inline">Sync</span>
+              </button>
+            )}
 
             <button
               onClick={handleExportCsv}
@@ -941,12 +1401,12 @@ export default function App() {
               className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">CSV</span>
+              <span className="hidden sm:inline">Export</span>
             </button>
 
             <button
               onClick={handleLogout}
-              title={`ออกจากระบบ / เปลี่ยน Organization หรือ Token (${config.org}/${config.project})`}
+              title={`ออกจากระบบ / เปลี่ยนไฟล์ CSV หรือ Token (${config.org}/${config.project})`}
               className="h-8 sm:h-7 px-2.5 rounded-sm bg-primary text-on-primary hover:bg-ink/90 text-body-sm-strong inline-flex items-center gap-1.5 transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -965,17 +1425,17 @@ export default function App() {
         />
       </header>
 
-      {/* Hero Band with Multi-Stop Mesh Gradient Backdrop (hidden in print) */}
-      <section className="relative bg-canvas border-b border-hairline overflow-hidden print:hidden">
+      {/* Hero Band */}
+      <section className="relative bg-canvas border-b border-hairline overflow-visible print:hidden">
         <div className="absolute inset-0 vercel-hero-mesh pointer-events-none" />
         <div className="absolute inset-0 vercel-grid-lines pointer-events-none" />
 
-        <div className="relative max-w-page mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-6 sm:pb-8">
+        <div className="relative max-w-page mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-3 sm:pb-4">
           {/* Announcement Banner Pill */}
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-canvas-soft border border-hairline mb-3 sm:mb-4 shadow-level-1 max-w-full">
-            <span className="w-2 h-2 rounded-full bg-link shrink-0" />
+            <span className="w-2 h-2 rounded-full bg-success shrink-0" />
             <span className="text-caption-mono uppercase tracking-wider text-body truncate">
-              MEOWSPRINT · {config.org} / {config.project}
+              MEOWSPRINT · {session.mode === 'csv' ? 'CSV OFFLINE MODE' : `${config.org} / ${config.project}`}
             </span>
           </div>
 
@@ -985,8 +1445,8 @@ export default function App() {
                 MeowSprint · {config.project}.
               </h1>
               <p className="text-body-sm sm:text-body-lg text-body">
-                สรุปภาพรวมการ์ดงาน ตารางเวลาทีม (Capacity & Leave), Pull Requests และเปรียบเทียบผลงานระหว่าง Sprint ของโปรเจกต์{' '}
-                <span className="text-ink font-medium">{config.project}</span>
+                สรุปภาพรวมการ์ดงาน ตารางเวลาทีม (Capacity & Leave), Pull Requests และภาระงานรายบุคคลของทีม{' '}
+                <span className="text-ink font-medium">{selectedTeamLabel}</span>
               </p>
             </div>
 
@@ -1013,7 +1473,7 @@ export default function App() {
                   <span
                     className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-caption-mono uppercase ${
                       currentIterationObj.timeFrame === 'current'
-                        ? 'bg-link-bg-soft text-link-deep font-medium'
+                        ? 'bg-success-soft text-success-deep font-medium'
                         : currentIterationObj.timeFrame === 'past'
                         ? 'bg-canvas-soft-2 text-body'
                         : 'bg-violet-soft text-violet-deep'
@@ -1021,49 +1481,103 @@ export default function App() {
                   >
                     {currentIterationObj.timeFrame === 'current'
                       ? '● CURRENT SPRINT'
-                      : currentIterationObj.timeFrame.toUpperCase()}
+                      : (currentIterationObj.timeFrame || 'SPRINT').toUpperCase()}
                   </span>
                 </div>
               </div>
             )}
           </div>
 
-          {/* Control Bar: 1-col on mobile, 2x2 grid on tablet (sm/md), 12-col single row on desktop (lg+) */}
-          <div className="mt-5 sm:mt-7 bg-canvas rounded-lg p-3.5 sm:p-4 shadow-level-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
-            {/* 1. Team Selector */}
+          {/* Control Bar: Multi-Team Checkbox Selector + Primary Sprint + Compare Sprint + Dark Mode Toggle (Area Filter Removed) */}
+          <div className="mt-5 sm:mt-7 bg-canvas rounded-lg p-3.5 sm:p-4 shadow-level-3 flex flex-col sm:flex-row sm:items-end gap-3.5">
+            {/* 1. Multi-Team Checkbox Selector */}
             <div
-              className={
+              ref={teamDropdownRef}
+              className={`relative ${
                 activeTab === 'overview' || activeTab === 'report'
-                  ? 'sm:col-span-1 lg:col-span-3'
-                  : 'sm:col-span-1 lg:col-span-4'
-              }
+                  ? 'flex-1 min-w-0'
+                  : 'flex-1 min-w-0'
+              }`}
             >
               <label className="block text-caption-mono uppercase text-mute mb-1.5">
-                1. TEAM ({teams.length})
+                1. เลือกทีม (ติ๊กเลือกได้หลายทีม · {selectedTeams.length}/{teams.length})
               </label>
-              <div className="relative">
-                <select
-                  value={selectedTeam}
-                  onChange={(e) => setSelectedTeam(e.target.value)}
-                  disabled={loadingTeams}
-                  className="w-full h-10 pl-3 pr-8 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong focus:border-ink focus:outline-none text-body-sm appearance-none font-medium"
-                >
-                  {teams.map((t) => (
-                    <option key={t.id} value={t.name}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-4 h-4 text-body absolute right-2.5 top-3 pointer-events-none" />
-              </div>
+              <button
+                type="button"
+                disabled={loadingTeams || teams.length === 0}
+                onClick={() => setTeamDropdownOpen((o) => !o)}
+                className="w-full h-10 px-3 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong focus:border-ink focus:outline-none text-body-sm font-medium flex items-center justify-between gap-2 transition-colors"
+              >
+                <span className="truncate text-left">{selectedTeamLabel}</span>
+                <ChevronDown
+                  className={`w-4 h-4 text-body shrink-0 transition-transform ${
+                    teamDropdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {teamDropdownOpen && teams.length > 0 && (
+                <div className="absolute left-0 right-0 top-full mt-1.5 z-40 bg-canvas rounded-md shadow-level-4 border border-hairline p-2 max-h-72 overflow-y-auto space-y-1">
+                  <div className="flex items-center justify-between px-2 py-1.5 border-b border-hairline mb-1">
+                    <span className="text-caption-mono text-mute">
+                      เลือกได้มากกว่า 1 ทีมเพื่อรวมผลสรุป
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={selectAllTeams}
+                        className="text-caption-mono text-link hover:underline"
+                      >
+                        เลือกทั้งหมด
+                      </button>
+                      {selectedTeams.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedTeams([teams[0].name])}
+                          className="text-caption-mono text-mute hover:text-ink"
+                        >
+                          รีเซ็ต
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {teams.map((t) => {
+                    const checked = selectedTeams.includes(t.name);
+                    return (
+                      <label
+                        key={t.id || t.name}
+                        onClick={() => toggleSelectTeam(t.name)}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-sm cursor-pointer text-body-sm transition-colors ${
+                          checked
+                            ? 'bg-link-bg-soft/50 text-ink font-medium'
+                            : 'hover:bg-canvas-soft text-body'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-4 h-4 rounded-xs border flex items-center justify-center shrink-0 transition-colors ${
+                              checked
+                                ? 'bg-primary border-ink text-on-primary'
+                                : 'bg-canvas border-hairline-strong'
+                            }`}
+                          >
+                            {checked && <Check className="w-3 h-3" />}
+                          </span>
+                          <span className="truncate">{t.name}</span>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* 2. Primary Sprint Selector */}
             <div
               className={
                 activeTab === 'overview' || activeTab === 'report'
-                  ? 'sm:col-span-1 lg:col-span-4'
-                  : 'sm:col-span-1 lg:col-span-5'
+                  ? 'flex-1 min-w-0'
+                  : 'flex-1 min-w-0'
               }
             >
               <label className="block text-caption-mono uppercase text-ink font-medium mb-1.5">
@@ -1089,7 +1603,7 @@ export default function App() {
 
             {/* 3. Compare Sprint Selector (Shown in Overview & Report) */}
             {(activeTab === 'overview' || activeTab === 'report') && (
-              <div className="sm:col-span-1 lg:col-span-3">
+              <div className="flex-1 min-w-0">
                 <label className="block text-caption-mono uppercase text-mute mb-1.5">
                   3. เทียบกับ SPRINT
                 </label>
@@ -1112,52 +1626,21 @@ export default function App() {
               </div>
             )}
 
-            {/* Area Filter Toggle & Dark Mode Toggle */}
-            <div
-              className={`${
-                activeTab === 'overview' || activeTab === 'report'
-                  ? 'sm:col-span-1 lg:col-span-2'
-                  : 'sm:col-span-2 lg:col-span-3'
-              } flex flex-col justify-end`}
-            >
-              <label className="block text-caption-mono uppercase text-mute mb-1.5">
-                {activeTab === 'overview' || activeTab === 'report'
-                  ? '4. AREA FILTER'
-                  : '3. AREA FILTER'}
-              </label>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setFilterByTeamArea((v) => !v)}
-                  className={`h-10 flex-1 min-w-0 px-3 rounded-sm border text-body-sm flex items-center justify-between transition-colors ${
-                    filterByTeamArea
-                      ? 'bg-canvas-soft border-ink text-ink font-medium'
-                      : 'bg-canvas border-hairline text-body hover:text-ink'
-                  }`}
-                >
-                  <span className="truncate">
-                    {filterByTeamArea ? `เฉพาะ ${selectedTeam}` : 'ทุกทีม'}
-                  </span>
-                  <span className="text-caption-mono px-1.5 py-0.5 rounded-xs bg-canvas border border-hairline ml-1 shrink-0">
-                    {filterByTeamArea ? 'TEAM' : 'ALL'}
-                  </span>
-                </button>
-
-                {/* Dark Mode Icon Toggle (Icon-only, no border/frame) */}
-                <button
-                  type="button"
-                  onClick={toggleDarkMode}
-                  title={isDarkMode ? 'เปลี่ยนเป็น Light Mode' : 'เปลี่ยนเป็น Dark Mode'}
-                  aria-label={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                  className="p-1.5 border-0 bg-transparent shadow-none hover:opacity-70 transition-opacity cursor-pointer inline-flex items-center justify-center shrink-0 active:scale-90 focus:outline-none"
-                >
-                  {isDarkMode ? (
-                    <LightbulbOff className="w-6 h-6 text-mute hover:text-ink transition-colors" />
-                  ) : (
-                    <Lightbulb className="w-6 h-6 text-warning transition-colors" />
-                  )}
-                </button>
-              </div>
+            {/* Dark Mode Toggle */}
+            <div className="shrink-0 flex items-center justify-end sm:justify-start h-10">
+              <button
+                type="button"
+                onClick={toggleDarkMode}
+                title={isDarkMode ? 'เปลี่ยนเป็น Light Mode' : 'เปลี่ยนเป็น Dark Mode'}
+                aria-label={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                className="p-2 border border-hairline rounded-sm bg-canvas-soft hover:border-hairline-strong transition-colors cursor-pointer inline-flex items-center justify-center shrink-0 active:scale-95 focus:outline-none"
+              >
+                {isDarkMode ? (
+                  <LightbulbOff className="w-5 h-5 text-mute hover:text-ink transition-colors" />
+                ) : (
+                  <Lightbulb className="w-5 h-5 text-warning transition-colors" />
+                )}
+              </button>
             </div>
           </div>
         </div>
@@ -1166,26 +1649,32 @@ export default function App() {
       {/* Error Banner */}
       {error && (
         <div className="max-w-page w-full mx-auto px-4 sm:px-6 mt-4 sm:mt-6">
-          <div className="bg-error-soft border border-error/30 text-error-deep rounded-md p-4 flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-            <div className="text-body-sm min-w-0">
-              <div className="font-medium">
-                เกิดข้อผิดพลาดในการดึงข้อมูลจาก Azure DevOps
+          <div className="bg-error-soft border border-error/30 text-error-deep rounded-md p-4 flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+              <div className="text-body-sm min-w-0">
+                <div className="font-medium">เกิดข้อผิดพลาดในการโหลดข้อมูล</div>
+                <div className="font-mono text-caption mt-1 break-words">{error}</div>
               </div>
-              <div className="font-mono text-caption mt-1 break-words">{error}</div>
             </div>
+            <button
+              onClick={() => setError(null)}
+              className="text-error-deep hover:opacity-75 p-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
       )}
 
       {/* Main Content Container */}
-      <main className="max-w-page w-full mx-auto px-3.5 sm:px-6 py-6 sm:py-10 flex-1 space-y-6 sm:space-y-10">
+      <main className="max-w-page w-full mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6 pb-6 sm:pb-10 flex-1 space-y-6 sm:space-y-10">
         {loadingItems ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-            {[1, 2, 3].map((n) => (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+            {[1, 2, 3, 4].map((n) => (
               <div
                 key={n}
-                className="bg-canvas rounded-lg p-5 sm:p-8 shadow-level-3 h-56 sm:h-64 animate-pulse flex flex-col justify-between"
+                className="bg-canvas rounded-lg p-5 sm:p-6 shadow-level-3 h-56 animate-pulse flex flex-col justify-between"
               >
                 <div className="h-4 w-32 bg-canvas-soft-2 rounded-xs" />
                 <div className="h-12 w-24 bg-canvas-soft-2 rounded-xs" />
@@ -1198,267 +1687,431 @@ export default function App() {
           </div>
         ) : (
           <>
-            {/* 3-Up Featured KPI Cards (shown on Overview) */}
+            {/* TAB: OVERVIEW (Cleaned up: Top KPI Cards + Incomplete Card + Pie/Donut Charts + State/Type Breakdown only) */}
             {activeTab === 'overview' && (
-              <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-                {/* Card 1: Work Item Completion (with Compare badge) */}
-                <div className="bg-canvas text-ink rounded-lg p-5 sm:p-6 xl:p-8 shadow-level-4 flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-3">
-                      <span className="text-caption-mono uppercase text-mute">
-                        WORK ITEM COMPLETION
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-body shrink-0">
-                        {analytics.total} CARDS
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-baseline gap-2 sm:gap-3">
-                      <span className="text-display-xl">
-                        {analytics.completionRate}%
-                      </span>
-                      <span className="text-body-sm text-body">
-                        ({analytics.doneCount} of {analytics.total} done)
-                      </span>
-                    </div>
-                    {compareIterationObj && (
-                      <div className="mt-2 text-caption-mono text-mute">
-                        เทียบกับ {compareIterationObj.name}:{' '}
-                        <span className="text-ink font-medium">
-                          {compareQuickStats.pct}% ({compareQuickStats.done}/
-                          {compareQuickStats.total})
+              <div className="space-y-6 sm:space-y-8">
+                {/* 4-Up Featured KPI Cards */}
+                <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5">
+                  {/* Card 1: Work Item Completion */}
+                  <div className="bg-canvas text-ink rounded-lg p-5 sm:p-6 shadow-level-4 flex flex-col justify-between">
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-3">
+                        <span className="text-caption-mono uppercase text-mute min-w-0 truncate">
+                          WORK ITEM COMPLETION
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-body shrink-0">
+                          {analytics.total} CARDS
                         </span>
                       </div>
-                    )}
-                  </div>
-
-                  <div className="my-5 sm:my-6">
-                    <div className="w-full h-2.5 bg-canvas-soft-2 rounded-full overflow-hidden flex">
-                      {analytics.total > 0 && (
-                        <>
-                          <div
-                            style={{
-                              width: `${(analytics.doneCount / analytics.total) * 100}%`,
-                            }}
-                            className="bg-link h-full transition-all duration-500"
-                          />
-                          <div
-                            style={{
-                              width: `${(analytics.activeCount / analytics.total) * 100}%`,
-                            }}
-                            className="bg-warning h-full transition-all duration-500"
-                          />
-                        </>
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="text-display-lg sm:text-display-xl">
+                          {analytics.completionRate}%
+                        </span>
+                        <span className="text-body-sm text-body">
+                          ({analytics.doneCount}/{analytics.total} done)
+                        </span>
+                      </div>
+                      {compareIterationObj && (
+                        <div className="mt-2 text-caption-mono text-mute">
+                          เทียบกับ {compareIterationObj.name}:{' '}
+                          <span className="text-ink font-medium">
+                            {compareQuickStats.pct}% ({compareQuickStats.done}/
+                            {compareQuickStats.total})
+                          </span>
+                        </div>
                       )}
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2 mt-4 pt-4 border-t border-hairline text-body-sm">
-                      <div>
-                        <div className="text-caption-mono text-mute">DONE</div>
-                        <div className="text-display-sm text-ink mt-0.5">
-                          {analytics.doneCount}
-                        </div>
+                    <div className="my-5">
+                      <div className="w-full h-2.5 bg-canvas-soft-2 rounded-full overflow-hidden flex">
+                        {analytics.total > 0 && (
+                          <>
+                            <div
+                              style={{
+                                width: `${(analytics.doneCount / analytics.total) * 100}%`,
+                              }}
+                              className="bg-success h-full transition-all duration-500"
+                              title={`Done: ${analytics.doneCount}`}
+                            />
+                            <div
+                              style={{
+                                width: `${(analytics.reviewCount / analytics.total) * 100}%`,
+                              }}
+                              className="bg-warning h-full transition-all duration-500"
+                              title={`Code Review: ${analytics.reviewCount}`}
+                            />
+                            <div
+                              style={{
+                                width: `${(analytics.inProgressOnlyCount / analytics.total) * 100}%`,
+                              }}
+                              className="bg-link h-full transition-all duration-500"
+                              title={`In Progress: ${analytics.inProgressOnlyCount}`}
+                            />
+                          </>
+                        )}
                       </div>
-                      <div>
-                        <div className="text-caption-mono text-mute">ACTIVE</div>
-                        <div className="text-display-sm text-warning-deep mt-0.5">
-                          {analytics.activeCount}
+
+                      <div className="grid grid-cols-4 gap-1.5 mt-4 pt-3.5 border-t border-hairline text-caption">
+                        <div>
+                          <div className="text-caption-mono text-mute">DONE</div>
+                          <div className="text-body-md-strong text-success-deep font-mono mt-0.5">
+                            {analytics.doneCount}
+                          </div>
                         </div>
-                      </div>
-                      <div>
-                        <div className="text-caption-mono text-mute">TO DO</div>
-                        <div className="text-display-sm text-body mt-0.5">
-                          {analytics.todoCount}
+                        <div>
+                          <div className="text-caption-mono text-mute">REVIEW</div>
+                          <div className="text-body-md-strong text-warning-deep font-mono mt-0.5">
+                            {analytics.reviewCount}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-caption-mono text-mute">PROG</div>
+                          <div className="text-body-md-strong text-link-deep font-mono mt-0.5">
+                            {analytics.inProgressOnlyCount}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-caption-mono text-mute">TO DO</div>
+                          <div className="text-body-md-strong text-body font-mono mt-0.5">
+                            {analytics.todoCount}
+                          </div>
                         </div>
                       </div>
                     </div>
+
+                    <button
+                      onClick={() => setActiveTab('compare')}
+                      className="w-full h-9 px-3 rounded-pill bg-canvas text-ink border border-hairline hover:border-ink text-caption-mono inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <span className="truncate">เปรียบเทียบ Sprint</span>
+                      <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                    </button>
                   </div>
 
-                  <button
-                    onClick={() => setActiveTab('compare')}
-                    className="w-full h-10 px-3 rounded-pill bg-canvas text-ink border border-hairline hover:border-ink text-body-sm-strong inline-flex items-center justify-center gap-1.5 transition-colors"
-                  >
-                    <span className="truncate">
-                      เปรียบเทียบ {currentIterationObj?.name} vs{' '}
-                      {compareIterationObj?.name}
-                    </span>
-                    <ArrowLeftRight className="w-4 h-4 shrink-0" />
-                  </button>
-                </div>
-
-                {/* Card 2: Polarity-Flipped Featured Card (#171717 primary ink background) */}
-                <div className="bg-primary text-on-primary rounded-lg p-5 sm:p-6 xl:p-8 shadow-level-4 flex flex-col justify-between relative overflow-hidden">
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-3">
-                      <span className="text-caption-mono uppercase text-mute">
-                        EFFORT & TEAM SCHEDULE
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-cyan text-caption-mono shrink-0">
-                        {analytics.effortCompletionRate}% DELIVERED
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-baseline gap-2 sm:gap-3">
-                      <span className="text-display-xl">
-                        {formatNumber(analytics.plannedEffort)}
-                      </span>
-                      <span className="text-body-sm text-mute font-mono">
-                        PLANNED EFFORT (HRS)
-                      </span>
-                    </div>
-                    {compareIterationObj && (
-                      <div className="mt-2 text-caption-mono text-mute">
-                        เทียบกับ {compareIterationObj.name}:{' '}
-                        <span className="text-on-primary">
-                          Planned {formatNumber(compareQuickStats.planned)}h ·
-                          Actual {formatNumber(compareQuickStats.actual)}h
+                  {/* Card 2: Effort & Team Schedule */}
+                  <div className="bg-primary text-on-primary rounded-lg p-5 sm:p-6 shadow-level-4 flex flex-col justify-between relative overflow-hidden">
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-3">
+                        <span className="text-caption-mono uppercase text-mute min-w-0 truncate">
+                          EFFORT & SCHEDULE
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-white/10 text-cyan text-caption-mono shrink-0">
+                          {analytics.effortCompletionRate}% DELIVERED
                         </span>
                       </div>
-                    )}
-                  </div>
-
-                  <div className="my-5 sm:my-6 space-y-4">
-                    <div className="w-full h-2.5 bg-white/10 rounded-full overflow-hidden">
-                      <div
-                        style={{
-                          width: `${Math.min(100, analytics.effortCompletionRate)}%`,
-                        }}
-                        className="h-full bg-cyan transition-all duration-500"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2 pt-4 border-t border-white/15">
-                      <div>
-                        <div className="text-caption-mono text-mute">
-                          DONE EFFORT
-                        </div>
-                        <div className="text-display-sm text-on-primary mt-0.5 font-mono">
-                          {formatNumber(analytics.donePlannedEffort)}
-                        </div>
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="text-display-lg sm:text-display-xl">
+                          {formatNumber(analytics.plannedEffort)}h
+                        </span>
+                        <span className="text-caption-mono text-mute">
+                          PLANNED
+                        </span>
                       </div>
-                      <div>
-                        <div className="text-caption-mono text-mute">
-                          ACTUAL EFFORT
+                      {compareIterationObj && (
+                        <div className="mt-2 text-caption-mono text-mute">
+                          เทียบกับ {compareIterationObj.name}:{' '}
+                          <span className="text-on-primary">
+                            {formatNumber(compareQuickStats.planned)}h /{' '}
+                            {formatNumber(compareQuickStats.actual)}h
+                          </span>
                         </div>
-                        <div className="text-display-sm text-cyan mt-0.5 font-mono">
-                          {formatNumber(analytics.actualEffort)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-caption-mono text-mute">
-                          REMAINING
-                        </div>
-                        <div className="text-display-sm text-warning mt-0.5 font-mono">
-                          {formatNumber(analytics.remainingWork)}
-                        </div>
-                      </div>
+                      )}
                     </div>
-                  </div>
 
-                  <button
-                    onClick={() => setActiveTab('schedule')}
-                    className="w-full h-10 px-3 rounded-pill bg-canvas text-ink hover:bg-canvas-soft text-body-sm-strong inline-flex items-center justify-center gap-1.5 transition-colors"
-                  >
-                    <span className="truncate">เปิดตารางเวลาทีม & Capacity รายวัน</span>
-                    <Calendar className="w-4 h-4 shrink-0" />
-                  </button>
-                </div>
-
-                {/* Card 3: PBI & Backlog Delivery Health */}
-                <div className="bg-canvas text-ink rounded-lg p-5 sm:p-6 xl:p-8 shadow-level-4 flex flex-col justify-between md:col-span-2 lg:col-span-1">
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-3">
-                      <span className="text-caption-mono uppercase text-mute">
-                        BACKLOG & QA DELIVERY
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-body shrink-0">
-                        HIERARCHY
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-baseline gap-2 sm:gap-3">
-                      <span className="text-display-xl">
-                        {analytics.pbiDone}/{analytics.pbiTotal}
-                      </span>
-                      <span className="text-body-sm text-body">
-                        PBIs completed
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="my-5 sm:my-6 space-y-2.5">
-                    {analytics.byType.slice(0, 4).map((t) => {
-                      const pct =
-                        t.total > 0 ? Math.round((t.done / t.total) * 100) : 0;
-                      return (
+                    <div className="my-5 space-y-3.5">
+                      <div className="w-full h-2.5 bg-white/10 rounded-full overflow-hidden">
                         <div
-                          key={t.type}
-                          className="flex items-center justify-between text-body-sm py-1.5 border-b border-hairline last:border-none"
-                        >
-                          <div className="flex items-center gap-2 truncate pr-2">
-                            <WorkItemTypeBadge type={t.type} showFull />
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0 font-mono text-caption">
-                            <span className="text-ink font-medium">
-                              {t.done}/{t.total}
-                            </span>
-                            <span className="text-mute w-10 text-right">
-                              ({pct}%)
-                            </span>
+                          style={{
+                            width: `${Math.min(100, analytics.effortCompletionRate)}%`,
+                          }}
+                          className="h-full bg-cyan transition-all duration-500"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 pt-3.5 border-t border-white/15">
+                        <div>
+                          <div className="text-caption-mono text-mute">DONE</div>
+                          <div className="text-body-md-strong text-on-primary mt-0.5 font-mono">
+                            {formatNumber(analytics.donePlannedEffort)}h
                           </div>
                         </div>
-                      );
-                    })}
+                        <div>
+                          <div className="text-caption-mono text-mute">ACTUAL</div>
+                          <div className="text-body-md-strong text-cyan mt-0.5 font-mono">
+                            {formatNumber(analytics.actualEffort)}h
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-caption-mono text-mute">REMAIN</div>
+                          <div className="text-body-md-strong text-warning mt-0.5 font-mono">
+                            {formatNumber(analytics.remainingWork)}h
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => setActiveTab('schedule')}
+                      className="w-full h-9 px-3 rounded-pill bg-canvas text-ink hover:bg-canvas-soft text-caption-mono font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <span className="truncate">ตารางเวลาทีม & วันหยุด</span>
+                      <Calendar className="w-3.5 h-3.5 shrink-0" />
+                    </button>
                   </div>
 
-                  <button
-                    onClick={() => setActiveTab('hierarchy')}
-                    className="w-full h-10 px-3 rounded-pill bg-primary text-on-primary hover:bg-ink/90 text-body-sm-strong inline-flex items-center justify-center gap-1.5 transition-colors"
+                  {/* Card 3: PBI & Backlog Delivery Health */}
+                  <div className="bg-canvas text-ink rounded-lg p-5 sm:p-6 shadow-level-4 flex flex-col justify-between">
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-3">
+                        <span className="text-caption-mono uppercase text-mute min-w-0 truncate">
+                          BACKLOG & QA DELIVERY
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-body shrink-0">
+                          HIERARCHY
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="text-display-lg sm:text-display-xl">
+                          {analytics.pbiDone}/{analytics.pbiTotal}
+                        </span>
+                        <span className="text-body-sm text-body">
+                          PBIs Done
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="my-5 space-y-2">
+                      {analytics.byType.slice(0, 4).map((t) => {
+                        const pct =
+                          t.total > 0 ? Math.round((t.done / t.total) * 100) : 0;
+                        return (
+                          <div
+                            key={t.type}
+                            className="flex items-center justify-between text-caption py-1 border-b border-hairline last:border-none"
+                          >
+                            <div className="flex items-center gap-1.5 truncate pr-2">
+                              <WorkItemTypeBadge type={t.type} />
+                              <span className="text-body truncate">{t.type}</span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0 font-mono text-caption">
+                              <span className="text-ink font-medium">
+                                {t.done}/{t.total}
+                              </span>
+                              <span className="text-mute">({pct}%)</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      onClick={() => setActiveTab('hierarchy')}
+                      className="w-full h-9 px-3 rounded-pill bg-primary text-on-primary hover:bg-ink/90 text-caption-mono inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <span className="truncate">ดูโครงสร้าง PBI & Child Cards</span>
+                      <Layers className="w-3.5 h-3.5 shrink-0" />
+                    </button>
+                  </div>
+
+                  {/* Card 4: Incomplete Data Cards (Task & Bug Only) */}
+                  <div
+                    className={`rounded-lg p-5 sm:p-6 shadow-level-4 flex flex-col justify-between overflow-hidden min-w-0 border ${
+                      analytics.incompleteCount > 0
+                        ? 'bg-canvas border-warning/40 text-ink'
+                        : 'bg-canvas border-hairline text-ink'
+                    }`}
                   >
-                    <span className="truncate">Explore PBI tree & child tasks</span>
-                    <Layers className="w-4 h-4 shrink-0" />
-                  </button>
-                </div>
-              </section>
-            )}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-3">
+                        <span className="text-caption-mono uppercase text-warning-deep flex items-center gap-1.5 min-w-0">
+                          <FileWarning className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">INCOMPLETE TASK / BUG</span>
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep border border-warning/30 text-[11px] font-mono shrink-0">
+                          TASK & BUG
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span
+                          className={`text-display-lg sm:text-display-xl font-mono ${
+                            analytics.incompleteCount > 0
+                              ? 'text-warning-deep'
+                              : 'text-success-deep'
+                          }`}
+                        >
+                          {analytics.incompleteCount}
+                        </span>
+                        <span className="text-body-sm text-body">
+                          การ์ดข้อมูลไม่ครบ
+                        </span>
+                      </div>
+                      <p className="text-caption text-mute mt-1.5 break-words">
+                        นับเฉพาะ <strong className="text-ink">Task</strong> และ{' '}
+                        <strong className="text-ink">Bug</strong> ที่ไม่มีผู้รับผิดชอบ (Unassigned) หรือยังไม่ใส่ Planned Effort (0h)
+                      </p>
+                    </div>
 
-            {/* TAB: TEAM SCHEDULE (ตารางเวลาทีม) */}
-            {activeTab === 'schedule' && (
-              <TeamScheduleView
-                iteration={currentIterationObj}
-                items={sprintData.items}
-                externalParents={sprintData.externalParents}
-                capacities={sprintData.capacities}
-                teamDaysOff={sprintData.teamDaysOff}
-                onSelectAssignee={(name) => {
-                  setAssigneeFilter(name);
-                  setActiveTab('table');
-                }}
-              />
-            )}
+                    <div className="my-4 space-y-1.5 max-h-28 overflow-y-auto overflow-x-hidden">
+                      {analytics.incompleteItems.length === 0 ? (
+                        <div className="py-3 px-3 rounded-sm bg-success-soft/50 border border-success/20 text-caption text-success-deep font-medium text-center">
+                          ✓ การ์ด Task และ Bug ทุกใบกรอกข้อมูลครบถ้วน
+                        </div>
+                      ) : (
+                        analytics.incompleteItems.slice(0, 3).map((it) => (
+                          <div
+                            key={it.id}
+                            className="flex items-center justify-between gap-1.5 text-caption bg-canvas-soft px-2 py-1.5 rounded-xs border border-hairline min-w-0"
+                          >
+                            <div className="flex items-center gap-1 min-w-0 flex-1">
+                              <WorkItemTypeBadge type={it.type} />
+                              <span className="font-mono text-ink shrink-0">
+                                #{it.id}
+                              </span>
+                              <span className="text-body truncate min-w-0">{it.title}</span>
+                            </div>
+                            <span
+                              className="text-[10px] font-mono text-warning-deep shrink-0 max-w-[95px] truncate"
+                              title={it.incompleteReasons.join(', ')}
+                            >
+                              {it.incompleteReasons.join(', ')}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
 
-            {/* TAB: PULL REQUESTS & PIPELINES */}
-            {activeTab === 'prs' && (
-              <PullRequestsView
-                selectedTeam={selectedTeam}
-                sprintItems={sprintData.items}
-              />
-            )}
+                    <button
+                      onClick={() => {
+                        setIncompleteOnlyFilter(true);
+                        setTypeFilter('ALL');
+                        setStateFilter('ALL');
+                        setAssigneeFilter('ALL');
+                        setActiveTab('table');
+                      }}
+                      disabled={analytics.incompleteCount === 0}
+                      className="w-full h-9 px-3 rounded-pill bg-warning-soft hover:bg-warning/20 text-warning-deep border border-warning/30 text-caption-mono font-medium inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40"
+                    >
+                      <span className="truncate">
+                        ดูการ์ดที่ข้อมูลไม่ครบ ({analytics.incompleteCount} ใบ)
+                      </span>
+                      <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                    </button>
+                  </div>
+                </section>
 
-            {/* TAB: SPRINT COMPARE (เปรียบเทียบ SP นี้ และ SP นั้น) */}
-            {activeTab === 'compare' && (
-              <SprintCompareView
-                iterations={iterations}
-                primaryIterationPath={selectedIterationPath}
-                onChangePrimaryIteration={setSelectedIterationPath}
-                compareIterationPath={compareIterationPath}
-                onChangeCompareIteration={setCompareIterationPath}
-                primaryData={sprintData}
-                compareData={compareSprintData}
-                loadingCompare={loadingCompare}
-              />
-            )}
+                {/* Pie / Donut Charts Section (แผนภูมิวงกลม) */}
+                <section className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+                  {/* Donut Chart 1: Status Distribution */}
+                  <div className="bg-canvas rounded-md p-5 sm:p-6 shadow-level-3 border border-hairline">
+                    <div className="flex items-center justify-between gap-2 mb-5">
+                      <div>
+                        <div className="text-caption-mono uppercase text-mute flex items-center gap-1.5">
+                          <PieChart className="w-3.5 h-3.5 text-ink" />
+                          STATUS PIE / DONUT CHART
+                        </div>
+                        <h2 className="text-display-sm text-ink mt-0.5">
+                          แผนภูมิวงกลมสัดส่วนสถานะการ์ดงาน.
+                        </h2>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-body">
+                        {analytics.completionRate}% DONE
+                      </span>
+                    </div>
 
-            {/* TAB: OVERVIEW DETAILS */}
-            {activeTab === 'overview' && (
-              <div className="space-y-6 sm:space-y-10">
+                    <div className="flex flex-col sm:flex-row items-center gap-6 sm:gap-8">
+                      <DonutChart
+                        segments={statusDonutSegments}
+                        size={172}
+                        strokeWidth={24}
+                        centerLabel={`${analytics.completionRate}%`}
+                        centerSubLabel={`${analytics.doneCount}/${analytics.total} DONE`}
+                      />
+
+                      <div className="flex-1 w-full space-y-2.5">
+                        {statusDonutSegments.map((seg) => {
+                          const pct =
+                            analytics.total > 0
+                              ? Math.round((seg.value / analytics.total) * 100)
+                              : 0;
+                          return (
+                            <div
+                              key={seg.key}
+                              className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-sm bg-canvas-soft border border-hairline"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`w-3 h-3 rounded-xs shrink-0 ${seg.dotClass}`}
+                                />
+                                <span className="text-body-sm font-medium text-ink truncate">
+                                  {seg.label}
+                                </span>
+                              </div>
+                              <div className="font-mono text-caption text-body shrink-0">
+                                <strong className="text-ink">{seg.value}</strong> ใบ ({pct}%)
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Donut Chart 2: Work Item Type Distribution */}
+                  <div className="bg-canvas rounded-md p-5 sm:p-6 shadow-level-3 border border-hairline">
+                    <div className="flex items-center justify-between gap-2 mb-5">
+                      <div>
+                        <div className="text-caption-mono uppercase text-mute flex items-center gap-1.5">
+                          <PieChart className="w-3.5 h-3.5 text-ink" />
+                          WORK ITEM TYPE PIE CHART
+                        </div>
+                        <h2 className="text-display-sm text-ink mt-0.5">
+                          แผนภูมิวงกลมสัดส่วนประเภทการ์ด (Task / Bug / Test / PBI).
+                        </h2>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-body">
+                        {analytics.total} ITEMS
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-center gap-6 sm:gap-8">
+                      <DonutChart
+                        segments={typeDonutSegments}
+                        size={172}
+                        strokeWidth={24}
+                        centerLabel={analytics.total}
+                        centerSubLabel="ALL CARDS"
+                      />
+
+                      <div className="flex-1 w-full space-y-2.5">
+                        {typeDonutSegments.map((seg) => {
+                          const pct =
+                            analytics.total > 0
+                              ? Math.round((seg.value / analytics.total) * 100)
+                              : 0;
+                          return (
+                            <div
+                              key={seg.key}
+                              className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-sm bg-canvas-soft border border-hairline"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`w-3 h-3 rounded-xs shrink-0 ${seg.dotClass}`}
+                                />
+                                <span className="text-body-sm font-medium text-ink truncate">
+                                  {seg.label}
+                                </span>
+                              </div>
+                              <div className="font-mono text-caption text-body shrink-0">
+                                <strong className="text-ink">{seg.value}</strong> ใบ ({pct}% · เสร็จ {seg.done})
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
                 {/* Breakdown by State & Work Item Type (2-Column Section) */}
                 <section className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
                   {/* State Distribution Card */}
@@ -1483,10 +2136,12 @@ export default function App() {
                           analytics.total > 0
                             ? Math.round((count / analytics.total) * 100)
                             : 0;
+                        const detailCat = getDetailedStateCategory(state);
                         return (
                           <button
                             key={state}
                             onClick={() => {
+                              setIncompleteOnlyFilter(false);
                               setStateFilter(state);
                               setActiveTab('table');
                             }}
@@ -1511,10 +2166,12 @@ export default function App() {
                               <div
                                 style={{ width: `${pct}%` }}
                                 className={`h-full transition-all ${
-                                  getStateCategory(state) === 'done'
-                                    ? 'bg-link'
-                                    : getStateCategory(state) === 'active'
+                                  detailCat === 'done'
+                                    ? 'bg-success'
+                                    : detailCat === 'review'
                                     ? 'bg-warning'
+                                    : detailCat === 'progress'
+                                    ? 'bg-link'
                                     : 'bg-hairline-strong'
                                 }`}
                               />
@@ -1566,6 +2223,7 @@ export default function App() {
                               <tr
                                 key={row.type}
                                 onClick={() => {
+                                  setIncompleteOnlyFilter(false);
                                   setTypeFilter(row.type);
                                   setActiveTab('table');
                                 }}
@@ -1596,187 +2254,52 @@ export default function App() {
                     </div>
                   </div>
                 </section>
-
-                {/* Embedded Team Schedule Preview in Overview */}
-                <TeamScheduleView
-                  iteration={currentIterationObj}
-                  items={sprintData.items}
-                  externalParents={sprintData.externalParents}
-                  capacities={sprintData.capacities}
-                  teamDaysOff={sprintData.teamDaysOff}
-                  onSelectAssignee={(name) => {
-                    setAssigneeFilter(name);
-                    setActiveTab('table');
-                  }}
-                />
-
-                {/* Embedded Pull Requests & Pipelines Preview in Overview */}
-                <PullRequestsView
-                  selectedTeam={selectedTeam}
-                  sprintItems={sprintData.items}
-                  defaultCollapsed={true}
-                />
-
-                {/* Preview of Top PBIs & Tree in Overview */}
-                <section className="bg-canvas rounded-md p-4 sm:p-6 shadow-level-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-5 sm:mb-6">
-                    <div>
-                      <div className="text-caption-mono uppercase text-mute">
-                        SPRINT DELIVERABLES
-                      </div>
-                      <h2 className="text-display-md text-ink mt-0.5">
-                        Product Backlog Items & Child Cards (Task / Bug / Test).
-                      </h2>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                      {/* Single Switch Button for Expand / Collapse All Preview PBIs */}
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={isAllOverviewPbisExpanded}
-                        onClick={toggleAllOverviewPbisSwitch}
-                        className={`h-8 px-3 rounded-pill-sm border text-caption-mono inline-flex items-center gap-2 transition-colors ${
-                          isAllOverviewPbisExpanded
-                            ? 'bg-primary text-on-primary border-ink font-medium'
-                            : 'bg-canvas-soft hover:bg-canvas-soft-2 text-ink border-hairline'
-                        }`}
-                      >
-                        <span
-                          className={`w-7 h-4 rounded-full p-0.5 transition-colors flex items-center ${
-                            isAllOverviewPbisExpanded
-                              ? 'bg-cyan justify-end'
-                              : 'bg-hairline-strong justify-start'
-                          }`}
-                        >
-                          <span className="w-3 h-3 rounded-full bg-white shadow-2xs" />
-                        </span>
-                        <span>
-                          {isAllOverviewPbisExpanded ? 'กางดูทุก PBI อยู่' : 'กางดูทุก PBI'}
-                        </span>
-                      </button>
-                      <button
-                        onClick={() => setActiveTab('hierarchy')}
-                        className="h-8 px-3.5 sm:px-4 rounded-pill bg-canvas-soft hover:bg-canvas-soft-2 text-ink border border-hairline text-body-sm-strong inline-flex items-center gap-1.5"
-                      >
-                        <span>
-                          View full hierarchy ({hierarchyGroups.groups.length})
-                        </span>
-                        <ArrowUpRight className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
-                    {hierarchyGroups.groups.slice(0, 6).map((group) => {
-                      const isExpanded = expandedPbis.has(group.parent.id);
-                      return (
-                        <div
-                          key={group.parent.id}
-                          className="border border-hairline rounded-md overflow-hidden bg-canvas"
-                        >
-                          <div
-                            onClick={() => toggleExpandPbi(group.parent.id)}
-                            className="p-3.5 sm:p-4 bg-canvas-soft/60 hover:bg-canvas-soft cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 transition-colors"
-                          >
-                            <div className="flex items-start sm:items-center gap-2 min-w-0">
-                              {isExpanded ? (
-                                <ChevronDown className="w-4 h-4 text-body shrink-0 mt-1 sm:mt-0" />
-                              ) : (
-                                <ChevronRight className="w-4 h-4 text-body shrink-0 mt-1 sm:mt-0" />
-                              )}
-                              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
-                                <WorkItemTypeBadge type={group.parent.type} />
-                                <span className="font-mono text-caption text-ink font-medium shrink-0">
-                                  #{group.parent.id}
-                                </span>
-                                {group.parent.isExternal && (
-                                  <span className="px-2 py-0.5 rounded-full bg-canvas border border-hairline text-caption-mono text-mute shrink-0">
-                                    EXTERNAL PARENT
-                                  </span>
-                                )}
-                                <span className="text-body-sm-strong text-ink line-clamp-2 sm:truncate">
-                                  {group.parent.title}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 pl-6 sm:pl-0">
-                              <span
-                                className={`px-2.5 py-0.5 rounded-full text-caption ${getStateBadgeStyle(
-                                  group.parent.state
-                                )}`}
-                              >
-                                {group.parent.state}
-                              </span>
-                              <span className="text-caption-mono text-body">
-                                {group.childDone}/{group.children.length} cards (
-                                {group.progress}%)
-                              </span>
-                              <a
-                                href={group.parent.webUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                className="text-mute hover:text-link p-1"
-                                title="Open in Azure Boards"
-                              >
-                                <ExternalLink className="w-3.5 h-3.5" />
-                              </a>
-                            </div>
-                          </div>
-
-                          {isExpanded && group.children.length > 0 && (
-                            <div className="divide-y divide-hairline border-t border-hairline bg-canvas">
-                              {group.children.map((child) => (
-                                <div
-                                  key={child.id}
-                                  className="px-3.5 sm:px-4 py-2.5 pl-4 sm:pl-10 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 hover:bg-canvas-soft/50 text-body-sm"
-                                >
-                                  <div className="flex items-start sm:items-center gap-2 min-w-0">
-                                    <WorkItemTypeBadge type={child.type} />
-                                    <span className="font-mono text-caption text-mute shrink-0">
-                                      #{child.id}
-                                    </span>
-                                    <a
-                                      href={child.webUrl}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate"
-                                    >
-                                      {child.title}
-                                    </a>
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 pl-6 sm:pl-0">
-                                    {child.assignedTo && (
-                                      <span className="text-caption text-body">
-                                        {child.assignedTo.name}
-                                      </span>
-                                    )}
-                                    <span className="font-mono text-caption text-mute">
-                                      {formatNumber(child.plannedEffort)}h /{' '}
-                                      {formatNumber(child.actualEffort)}h
-                                    </span>
-                                    <span
-                                      className={`px-2 py-0.5 rounded-full text-caption ${getStateBadgeStyle(
-                                        child.state
-                                      )}`}
-                                    >
-                                      {child.state}
-                                    </span>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
               </div>
             )}
 
-            {/* TAB: FULL HIERARCHY VIEW */}
+            {/* TAB: TEAM SCHEDULE (ตารางเวลาทีม) */}
+            {activeTab === 'schedule' && (
+              <TeamScheduleView
+                iteration={currentIterationObj}
+                items={sprintData.items}
+                externalParents={sprintData.externalParents}
+                capacities={sprintData.capacities}
+                teamDaysOff={sprintData.teamDaysOff}
+                customHolidaysMap={customHolidaysMap}
+                onToggleHolidayDate={handleToggleHolidayDate}
+                onResetCustomHolidays={handleResetCustomHolidays}
+                onOpenMemberProfile={(member) => setSelectedProfileMember(member)}
+                onSelectAssignee={(name) => {
+                  setAssigneeFilter(name);
+                  setActiveTab('table');
+                }}
+              />
+            )}
+
+            {/* TAB: PULL REQUESTS & PIPELINES */}
+            {activeTab === 'prs' && (
+              <PullRequestsView
+                selectedTeam={primaryTeamName}
+                selectedTeams={selectedTeams}
+                sprintItems={sprintData.items}
+              />
+            )}
+
+            {/* TAB: SPRINT COMPARE */}
+            {activeTab === 'compare' && (
+              <SprintCompareView
+                iterations={iterations}
+                primaryIterationPath={selectedIterationPath}
+                onChangePrimaryIteration={setSelectedIterationPath}
+                compareIterationPath={compareIterationPath}
+                onChangeCompareIteration={setCompareIterationPath}
+                primaryData={sprintData}
+                compareData={compareSprintData}
+                loadingCompare={loadingCompare}
+              />
+            )}
+
+            {/* TAB: FULL HIERARCHY VIEW (Fixed duplicate PBIs + ExecuteTest -> Test Card nesting) */}
             {activeTab === 'hierarchy' && (
               <section className="space-y-4 sm:space-y-6">
                 <div className="bg-canvas rounded-md p-4 sm:p-6 shadow-level-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
@@ -1788,9 +2311,11 @@ export default function App() {
                       PBIs & Child Cards Hierarchy ({hierarchyGroups.groups.length}{' '}
                       groups).
                     </h2>
+                    <p className="text-body-sm text-body mt-1">
+                      แสดงโครงสร้าง PBI → Task / Bug และจัดกลุ่มการ์ด Test ไว้ภายใต้ Task ExecuteTest โดยอัตโนมัติ
+                    </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    {/* Single Switch Button for Expand / Collapse All PBIs */}
                     <button
                       type="button"
                       role="switch"
@@ -1820,14 +2345,15 @@ export default function App() {
 
                 <div className="space-y-3">
                   {hierarchyGroups.groups.map((group) => {
-                    const isExpanded = expandedPbis.has(group.parent.id);
+                    const numParentId = Number(group.parent.id);
+                    const isExpanded = expandedPbis.has(numParentId);
                     return (
                       <div
-                        key={group.parent.id}
-                        className="bg-canvas rounded-md shadow-level-2 overflow-hidden"
+                        key={numParentId}
+                        className="bg-canvas rounded-md shadow-level-2 overflow-hidden border border-hairline"
                       >
                         <div
-                          onClick={() => toggleExpandPbi(group.parent.id)}
+                          onClick={() => toggleExpandPbi(numParentId)}
                           className="p-3.5 sm:p-4 hover:bg-canvas-soft cursor-pointer flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3 transition-colors"
                         >
                           <div className="flex items-start lg:items-center gap-2 min-w-0">
@@ -1873,62 +2399,141 @@ export default function App() {
                             >
                               {group.parent.state}
                             </span>
-                            <a
-                              href={group.parent.webUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="text-mute hover:text-link p-1"
-                            >
-                              <ExternalLink className="w-4 h-4" />
-                            </a>
+                            {group.parent.webUrl && (
+                              <a
+                                href={group.parent.webUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="text-mute hover:text-link p-1"
+                              >
+                                <ExternalLink className="w-4 h-4" />
+                              </a>
+                            )}
                           </div>
                         </div>
 
                         {isExpanded && (
                           <div className="border-t border-hairline divide-y divide-hairline bg-canvas-soft/40">
-                            {group.children.length === 0 ? (
+                            {group.structuredChildren.length === 0 ? (
                               <div className="px-4 sm:px-10 py-3 text-body-sm text-mute">
                                 ไม่มี Child Card ย่อยภายใต้การ์ดใบนี้ใน Sprint ที่เลือก
                               </div>
                             ) : (
-                              group.children.map((child) => (
-                                <div
-                                  key={child.id}
-                                  className="px-3.5 sm:px-6 py-3 pl-4 sm:pl-11 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 hover:bg-canvas transition-colors text-body-sm"
-                                >
-                                  <div className="flex items-start sm:items-center gap-2 min-w-0">
-                                    <WorkItemTypeBadge type={child.type} showFull />
-                                    <span className="font-mono text-caption text-mute shrink-0">
-                                      #{child.id}
-                                    </span>
-                                    <a
-                                      href={child.webUrl}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate"
-                                    >
-                                      {child.title}
-                                    </a>
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 pl-6 sm:pl-0">
-                                    <span className="text-caption text-body">
-                                      {child.assignedTo?.name || 'Unassigned'}
-                                    </span>
-                                    <span className="font-mono text-caption text-mute">
-                                      P:{formatNumber(child.plannedEffort)}h · A:
-                                      {formatNumber(child.actualEffort)}h
-                                    </span>
-                                    <span
-                                      className={`px-2.5 py-0.5 rounded-full text-caption ${getStateBadgeStyle(
-                                        child.state
-                                      )}`}
-                                    >
-                                      {child.state}
-                                    </span>
-                                  </div>
-                                </div>
-                              ))
+                              group.structuredChildren.map((child) => {
+                                const hasSubTests =
+                                  child.subTestCards && child.subTestCards.length > 0;
+                                const isExecExpanded =
+                                  !expandedExecuteTests.has(Number(child.id)); // default expanded
+                                return (
+                                  <React.Fragment key={child.id}>
+                                    <div className="px-3.5 sm:px-6 py-3 pl-4 sm:pl-11 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 hover:bg-canvas transition-colors text-body-sm">
+                                      <div className="flex items-start sm:items-center gap-2 min-w-0">
+                                        {hasSubTests && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              toggleExpandExecuteTest(child.id)
+                                            }
+                                            className="p-0.5 rounded-xs hover:bg-canvas-soft-2 text-body"
+                                            title="ซ่อน/แสดง Test Card ย่อยภายใต้ ExecuteTest"
+                                          >
+                                            {isExecExpanded ? (
+                                              <ChevronDown className="w-3.5 h-3.5" />
+                                            ) : (
+                                              <ChevronRight className="w-3.5 h-3.5" />
+                                            )}
+                                          </button>
+                                        )}
+                                        <WorkItemTypeBadge
+                                          type={child.type}
+                                          showFull
+                                        />
+                                        <span className="font-mono text-caption text-mute shrink-0">
+                                          #{child.id}
+                                        </span>
+                                        <a
+                                          href={child.webUrl}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate font-medium"
+                                        >
+                                          {child.title}
+                                        </a>
+                                        {hasSubTests && (
+                                          <span className="px-2 py-0.5 rounded-full bg-violet-soft text-violet-deep border border-violet/30 text-[10px] font-mono shrink-0">
+                                            +{child.subTestCards.length} Test Cards
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 pl-6 sm:pl-0">
+                                        <span className="text-caption text-body">
+                                          {child.assignedTo?.name || 'Unassigned'}
+                                        </span>
+                                        <span className="font-mono text-caption text-mute">
+                                          P:{formatNumber(child.plannedEffort)}h · A:
+                                          {formatNumber(child.actualEffort)}h
+                                        </span>
+                                        <span
+                                          className={`px-2.5 py-0.5 rounded-full text-caption ${getStateBadgeStyle(
+                                            child.state
+                                          )}`}
+                                        >
+                                          {child.state}
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    {/* Nested Test Cards under ExecuteTest Task */}
+                                    {hasSubTests &&
+                                      isExecExpanded &&
+                                      child.subTestCards.map((testCard) => (
+                                        <div
+                                          key={testCard.id}
+                                          className="px-3.5 sm:px-6 py-2.5 pl-8 sm:pl-20 bg-violet-soft/15 border-l-2 border-l-violet flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 hover:bg-canvas transition-colors text-body-sm"
+                                        >
+                                          <div className="flex items-start sm:items-center gap-2 min-w-0">
+                                            <span className="text-violet font-mono text-caption shrink-0">
+                                              ↳
+                                            </span>
+                                            <WorkItemTypeBadge
+                                              type={testCard.type}
+                                              showFull
+                                            />
+                                            <span className="font-mono text-caption text-mute shrink-0">
+                                              #{testCard.id}
+                                            </span>
+                                            <a
+                                              href={testCard.webUrl}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate"
+                                            >
+                                              {testCard.title}
+                                            </a>
+                                          </div>
+                                          <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 pl-6 sm:pl-0">
+                                            <span className="text-caption text-body">
+                                              {testCard.assignedTo?.name ||
+                                                'Unassigned'}
+                                            </span>
+                                            <span className="font-mono text-caption text-mute">
+                                              P:{formatNumber(testCard.plannedEffort)}h · A:
+                                              {formatNumber(testCard.actualEffort)}h
+                                            </span>
+                                            <span
+                                              className={`px-2.5 py-0.5 rounded-full text-caption ${getStateBadgeStyle(
+                                                testCard.state
+                                              )}`}
+                                            >
+                                              {testCard.state}
+                                            </span>
+                                          </div>
+                                        </div>
+                                      ))}
+                                  </React.Fragment>
+                                );
+                              })
                             )}
                           </div>
                         )}
@@ -1938,8 +2543,8 @@ export default function App() {
                 </div>
 
                 {/* Standalone Cards (Tasks / Bugs / Tests without a PBI Parent) */}
-                {hierarchyGroups.standaloneItems.length > 0 && (
-                  <div className="bg-canvas rounded-md shadow-level-2 overflow-hidden">
+                {hierarchyGroups.structuredStandalone.length > 0 && (
+                  <div className="bg-canvas rounded-md shadow-level-2 overflow-hidden border border-hairline">
                     <div className="p-4 bg-canvas-soft border-b border-hairline flex items-center justify-between">
                       <div>
                         <div className="text-caption-mono uppercase text-mute">
@@ -1951,65 +2556,255 @@ export default function App() {
                       </div>
                     </div>
                     <div className="divide-y divide-hairline">
-                      {hierarchyGroups.standaloneItems.map((item) => (
-                        <div
-                          key={item.id}
-                          className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-canvas-soft/50 text-body-sm"
-                        >
-                          <div className="flex items-start sm:items-center gap-2 min-w-0">
-                            <WorkItemTypeBadge type={item.type} showFull />
-                            <span className="font-mono text-caption text-mute shrink-0">
-                              #{item.id}
-                            </span>
-                            <a
-                              href={item.webUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate font-medium"
-                            >
-                              {item.title}
-                            </a>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
-                            <span className="text-caption text-body">
-                              {item.assignedTo?.name || 'Unassigned'}
-                            </span>
-                            <span className="font-mono text-caption text-mute">
-                              P:{formatNumber(item.plannedEffort)}h · A:
-                              {formatNumber(item.actualEffort)}h
-                            </span>
-                            <span
-                              className={`px-2.5 py-0.5 rounded-full text-caption ${getStateBadgeStyle(
-                                item.state
-                              )}`}
-                            >
-                              {item.state}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
+                      {hierarchyGroups.structuredStandalone.map((item) => {
+                        const hasSubTests =
+                          item.subTestCards && item.subTestCards.length > 0;
+                        return (
+                          <React.Fragment key={item.id}>
+                            <div className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-canvas-soft/50 text-body-sm">
+                              <div className="flex items-start sm:items-center gap-2 min-w-0">
+                                <WorkItemTypeBadge type={item.type} showFull />
+                                <span className="font-mono text-caption text-mute shrink-0">
+                                  #{item.id}
+                                </span>
+                                <a
+                                  href={item.webUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate font-medium"
+                                >
+                                  {item.title}
+                                </a>
+                                {hasSubTests && (
+                                  <span className="px-2 py-0.5 rounded-full bg-violet-soft text-violet-deep border border-violet/30 text-[10px] font-mono shrink-0">
+                                    +{item.subTestCards.length} Test Cards
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
+                                <span className="text-caption text-body">
+                                  {item.assignedTo?.name || 'Unassigned'}
+                                </span>
+                                <span className="font-mono text-caption text-mute">
+                                  P:{formatNumber(item.plannedEffort)}h · A:
+                                  {formatNumber(item.actualEffort)}h
+                                </span>
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full text-caption ${getStateBadgeStyle(
+                                    item.state
+                                  )}`}
+                                >
+                                  {item.state}
+                                </span>
+                              </div>
+                            </div>
+                            {hasSubTests &&
+                              item.subTestCards.map((testCard) => (
+                                <div
+                                  key={testCard.id}
+                                  className="px-4 sm:px-5 py-2.5 pl-8 sm:pl-14 bg-violet-soft/15 border-l-2 border-l-violet flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-canvas text-body-sm"
+                                >
+                                  <div className="flex items-start sm:items-center gap-2 min-w-0">
+                                    <span className="text-violet font-mono text-caption shrink-0">
+                                      ↳
+                                    </span>
+                                    <WorkItemTypeBadge
+                                      type={testCard.type}
+                                      showFull
+                                    />
+                                    <span className="font-mono text-caption text-mute shrink-0">
+                                      #{testCard.id}
+                                    </span>
+                                    <a
+                                      href={testCard.webUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate"
+                                    >
+                                      {testCard.title}
+                                    </a>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
+                                    <span className="text-caption text-body">
+                                      {testCard.assignedTo?.name || 'Unassigned'}
+                                    </span>
+                                    <span className="font-mono text-caption text-mute">
+                                      P:{formatNumber(testCard.plannedEffort)}h · A:
+                                      {formatNumber(testCard.actualEffort)}h
+                                    </span>
+                                    <span
+                                      className={`px-2.5 py-0.5 rounded-full text-caption ${getStateBadgeStyle(
+                                        testCard.state
+                                      )}`}
+                                    >
+                                      {testCard.state}
+                                    </span>
+                                  </div>
+                                </div>
+                              ))}
+                          </React.Fragment>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
               </section>
             )}
 
-            {/* TAB: TEAM WORKLOAD */}
+            {/* TAB: TEAM WORKLOAD (Added Bar Chart + Member Profile Modal trigger) */}
             {activeTab === 'workload' && (
               <section className="space-y-4 sm:space-y-6">
-                <div className="bg-canvas rounded-md p-4 sm:p-6 shadow-level-3">
-                  <div className="text-caption-mono uppercase text-mute">
-                    INDIVIDUAL CAPACITY & DELIVERY
-                  </div>
-                  <h2 className="text-display-md text-ink mt-0.5">
-                    สรุปภาระงานและความคืบหน้ารายบุคคล ({analytics.assignees.length}{' '}
-                    คน).
-                  </h2>
-                  <p className="text-body-sm text-body mt-1">
-                    แสดงสัดส่วนการ์ดแยกตามประเภท (Task / Bug / Test / PBI) ของแต่ละคน — คลิกที่การ์ดเพื่อดูรายการทั้งหมด
-                  </p>
-                </div>
+                {/* Workload Bar Chart (แผนภูมิแท่งเปรียบเทียบภาระงานรายบุคคล) */}
+                {analytics.assignees.length > 0 && (
+                  <div className="bg-canvas rounded-md p-4 sm:p-6 shadow-level-3 border border-hairline">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+                      <div className="min-w-0">
+                        <div className="text-caption-mono uppercase text-mute flex items-center gap-1.5">
+                          <BarChart3 className="w-3.5 h-3.5 text-ink" />
+                          WORKLOAD vs CAPACITY
+                        </div>
+                        <h3 className="text-display-sm text-ink mt-0.5">
+                          แผนภูมิแท่งภาระงานเทียบกับเวลาที่รับไหว
+                        </h3>
+                        <p className="text-caption text-mute mt-0.5">
+                          กรอบหลอด = Capacity ทั้ง Sprint · ถ้างานเกิน จะล้นออกมาเป็นสีแดงด้านบน
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-caption-mono">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-3 h-3 bg-success" />
+                          เสร็จแล้ว
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-3 h-3 bg-warning" />
+                          เหลือ
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-3 h-3 bg-error" />
+                          ล้น Capacity
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-3 h-3 border-2 border-ink" />
+                          Capacity
+                        </span>
+                      </div>
+                    </div>
 
+                    {(() => {
+                      // Count sprint working days (weekdays, respecting custom holidays)
+                      let sprintWorkDays = 0;
+                      const startD = currentIterationObj?.startDate
+                        ? new Date(currentIterationObj.startDate)
+                        : null;
+                      const endD = currentIterationObj?.finishDate
+                        ? new Date(currentIterationObj.finishDate)
+                        : null;
+                      if (startD && endD && !Number.isNaN(startD) && !Number.isNaN(endD)) {
+                        const d = new Date(startD);
+                        let guard = 0;
+                        while (d <= endD && guard < 120) {
+                          const key = d.toISOString().slice(0, 10);
+                          const dow = d.getUTCDay();
+                          const custom = customHolidaysMap[key];
+                          const isHoliday =
+                            custom === true || (custom !== false && (dow === 0 || dow === 6));
+                          if (!isHoliday) sprintWorkDays++;
+                          d.setUTCDate(d.getUTCDate() + 1);
+                          guard++;
+                        }
+                      }
+                      const capByName = new Map(
+                        (sprintData.capacities || []).map((c) => [
+                          c.name,
+                          (c.capacityPerDay || 0) * sprintWorkDays,
+                        ])
+                      );
+                      const rows = analytics.assignees.map((m) => ({
+                        member: m,
+                        capacity: capByName.get(m.name) || 0,
+                        planned: m.plannedEffort || 0,
+                        done: m.doneEffort || 0,
+                      }));
+                      const chartMax = Math.max(
+                        1,
+                        ...rows.map((r) => Math.max(r.capacity, r.planned))
+                      );
+                      const H = 220; // px chart height
+                      const toPx = (h) => (h / chartMax) * H;
+
+                      return (
+                        <div className="overflow-x-auto pb-2">
+                          <div
+                            className="flex items-end gap-4 sm:gap-6 px-2 border-b border-hairline-strong min-w-max"
+                            style={{ height: H + 28 }}
+                          >
+                            {rows.map(({ member, capacity, planned, done }) => {
+                              const fill = capacity > 0 ? Math.min(planned, capacity) : planned;
+                              const overflow = capacity > 0 ? Math.max(0, planned - capacity) : 0;
+                              const doneInTube = Math.min(done, fill);
+                              const pct = capacity > 0 ? Math.round((planned / capacity) * 100) : null;
+                              return (
+                                <div
+                                  key={member.name}
+                                  onClick={() => setSelectedProfileMember(member)}
+                                  className="flex flex-col items-center justify-end h-full cursor-pointer group"
+                                  title={`${member.name}\nPlanned ${formatNumber(planned)}h / Capacity ${formatNumber(capacity)}h\nDone ${formatNumber(done)}h`}
+                                >
+                                  <span
+                                    className={`text-[11px] font-mono mb-1 ${
+                                      overflow > 0 ? 'text-error-deep font-semibold' : 'text-body'
+                                    }`}
+                                  >
+                                    {pct !== null ? `${pct}%` : `${formatNumber(planned)}h`}
+                                  </span>
+                                  <div className="relative w-10 sm:w-12" style={{ height: toPx(Math.max(capacity, planned)) }}>
+                                    {/* Overflow (red) sits on top of the tube */}
+                                    {overflow > 0 && (
+                                      <div
+                                        className="absolute left-0 right-0 bg-error"
+                                        style={{ bottom: toPx(capacity), height: toPx(overflow) }}
+                                      />
+                                    )}
+                                    {/* Tube fill */}
+                                    <div
+                                      className="absolute left-0 right-0 bottom-0 bg-warning"
+                                      style={{ height: toPx(fill) }}
+                                    />
+                                    <div
+                                      className="absolute left-0 right-0 bottom-0 bg-success"
+                                      style={{ height: toPx(doneInTube) }}
+                                    />
+                                    {/* Tube outline = capacity */}
+                                    {capacity > 0 && (
+                                      <div
+                                        className="absolute left-0 right-0 bottom-0 border-2 border-ink group-hover:border-link pointer-events-none"
+                                        style={{ height: toPx(capacity) }}
+                                      />
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                          <div className="flex gap-4 sm:gap-6 px-2 pt-2 min-w-max">
+                            {rows.map(({ member, capacity, planned }) => (
+                              <div key={member.name} className="w-10 sm:w-12 text-center">
+                                <div className="text-[10px] font-mono text-ink truncate" title={member.name}>
+                                  {member.name.split(' ')[0]}
+                                </div>
+                                <div className="text-[9px] font-mono text-mute">
+                                  {formatNumber(planned)}/{formatNumber(capacity)}h
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {/* Member Cards Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
                   {analytics.assignees.map((member) => {
                     const pct =
@@ -2025,11 +2820,8 @@ export default function App() {
                     return (
                       <div
                         key={member.name}
-                        onClick={() => {
-                          setAssigneeFilter(member.name);
-                          setActiveTab('table');
-                        }}
-                        className="bg-canvas rounded-md p-4 sm:p-6 shadow-level-3 hover:shadow-level-4 cursor-pointer transition-all flex flex-col justify-between group"
+                        onClick={() => setSelectedProfileMember(member)}
+                        className="bg-canvas rounded-md p-4 sm:p-6 shadow-level-3 hover:shadow-level-4 cursor-pointer transition-all flex flex-col justify-between group border border-hairline hover:border-ink/40"
                       >
                         <div>
                           <div className="flex items-center justify-between gap-3 mb-3">
@@ -2047,16 +2839,16 @@ export default function App() {
                                   {member.name}
                                 </div>
                                 <div className="text-caption-mono text-mute truncate">
-                                  {member.email || 'Team Member'}
+                                  {member.email || 'คลิกเพื่อดูโปรไฟล์ & สรุปรายวัน'}
                                 </div>
                               </div>
                             </div>
-                            <span className="px-2.5 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-ink shrink-0">
+                            <span className="px-2.5 py-0.5 rounded-full bg-success-soft border border-success/30 text-caption-mono text-success-deep shrink-0">
                               {pct}%
                             </span>
                           </div>
 
-                          {/* Card Type Breakdown Pills (TASK / BUG / TEST / PBI) */}
+                          {/* Card Type Breakdown Pills */}
                           <div className="flex flex-wrap items-center gap-1.5 mb-3">
                             {typeCounts.task > 0 && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xs bg-link-bg-soft text-link-deep border border-link/30 font-mono text-[11px] font-medium">
@@ -2082,11 +2874,6 @@ export default function App() {
                                 PBI {typeCounts.pbi}
                               </span>
                             )}
-                            {typeCounts.other > 0 && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xs bg-canvas-soft-2 text-body border border-hairline font-mono text-[11px]">
-                                OTHER {typeCounts.other}
-                              </span>
-                            )}
                           </div>
 
                           <div className="w-full h-2 bg-canvas-soft-2 rounded-full overflow-hidden flex mb-4">
@@ -2094,40 +2881,54 @@ export default function App() {
                               style={{
                                 width: `${(member.done / member.total) * 100}%`,
                               }}
-                              className="bg-link h-full"
+                              className="bg-success h-full"
                             />
                             <div
                               style={{
-                                width: `${(member.active / member.total) * 100}%`,
+                                width: `${(member.review / member.total) * 100}%`,
                               }}
                               className="bg-warning h-full"
+                            />
+                            <div
+                              style={{
+                                width: `${((member.active - member.review) / member.total) * 100}%`,
+                              }}
+                              className="bg-link h-full"
                             />
                           </div>
                         </div>
 
                         <div className="space-y-3 pt-3 border-t border-hairline text-body-sm">
-                          <div className="grid grid-cols-3 gap-2 text-center">
-                            <div className="bg-canvas-soft rounded-sm p-2">
-                              <div className="text-caption-mono text-mute">
+                          <div className="grid grid-cols-4 gap-1.5 text-center">
+                            <div className="bg-canvas-soft rounded-sm p-1.5">
+                              <div className="text-[10px] font-mono text-mute">
                                 DONE
                               </div>
-                              <div className="text-body-md-strong text-link-deep font-mono">
+                              <div className="text-body-sm-strong text-success-deep font-mono">
                                 {member.done}
                               </div>
                             </div>
-                            <div className="bg-canvas-soft rounded-sm p-2">
-                              <div className="text-caption-mono text-mute">
-                                ACTIVE
+                            <div className="bg-canvas-soft rounded-sm p-1.5">
+                              <div className="text-[10px] font-mono text-mute">
+                                REVIEW
                               </div>
-                              <div className="text-body-md-strong text-warning-deep font-mono">
-                                {member.active}
+                              <div className="text-body-sm-strong text-warning-deep font-mono">
+                                {member.review}
                               </div>
                             </div>
-                            <div className="bg-canvas-soft rounded-sm p-2">
-                              <div className="text-caption-mono text-mute">
+                            <div className="bg-canvas-soft rounded-sm p-1.5">
+                              <div className="text-[10px] font-mono text-mute">
+                                PROG
+                              </div>
+                              <div className="text-body-sm-strong text-link-deep font-mono">
+                                {member.active - member.review}
+                              </div>
+                            </div>
+                            <div className="bg-canvas-soft rounded-sm p-1.5">
+                              <div className="text-[10px] font-mono text-mute">
                                 TO DO
                               </div>
-                              <div className="text-body-md-strong text-body font-mono">
+                              <div className="text-body-sm-strong text-body font-mono">
                                 {member.todo}
                               </div>
                             </div>
@@ -2135,23 +2936,48 @@ export default function App() {
 
                           <div className="flex items-center justify-between text-caption-mono text-body pt-1">
                             <span>
-                              PLANNED:{' '}
+                              PLAN:{' '}
                               <strong className="text-ink">
                                 {formatNumber(member.plannedEffort)}h
                               </strong>
                             </span>
                             <span>
-                              ACTUAL:{' '}
-                              <strong className="text-ink">
-                                {formatNumber(member.actualEffort)}h
+                              DONE:{' '}
+                              <strong className="text-success-deep">
+                                {formatNumber(member.doneEffort)}h
                               </strong>
                             </span>
                             <span>
                               REM:{' '}
-                              <strong className="text-ink">
+                              <strong className="text-warning-deep">
                                 {formatNumber(member.remainingWork)}h
                               </strong>
                             </span>
+                          </div>
+
+                          <div className="pt-1 flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedProfileMember(member);
+                              }}
+                              className="flex-1 h-8 px-2.5 rounded-sm bg-primary text-on-primary hover:bg-ink/90 text-caption-mono inline-flex items-center justify-center gap-1.5 transition-colors"
+                            >
+                              <User className="w-3.5 h-3.5" />
+                              ดูโปรไฟล์ & งานรายวัน
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setAssigneeFilter(member.name);
+                                setActiveTab('table');
+                              }}
+                              className="h-8 px-2.5 rounded-sm bg-canvas-soft hover:bg-canvas-soft-2 border border-hairline text-caption-mono text-body hover:text-ink"
+                            >
+                              ตารางการ์ด
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -2175,25 +3001,42 @@ export default function App() {
                         {analytics.total}).
                       </h2>
                     </div>
-                    {(typeFilter !== 'ALL' ||
-                      stateFilter !== 'ALL' ||
-                      assigneeFilter !== 'ALL' ||
-                      searchQuery) && (
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
-                        onClick={() => {
-                          setTypeFilter('ALL');
-                          setStateFilter('ALL');
-                          setAssigneeFilter('ALL');
-                          setSearchQuery('');
-                        }}
-                        className="h-8 px-3 rounded-sm bg-canvas-soft hover:bg-canvas-soft-2 border border-hairline text-caption-mono text-ink self-start sm:self-auto"
+                        type="button"
+                        onClick={() => setIncompleteOnlyFilter((v) => !v)}
+                        className={`h-8 px-3 rounded-sm border text-caption-mono inline-flex items-center gap-1.5 transition-colors ${
+                          incompleteOnlyFilter
+                            ? 'bg-warning text-white border-warning font-medium'
+                            : 'bg-canvas-soft hover:bg-canvas-soft-2 border-hairline text-warning-deep'
+                        }`}
                       >
-                        Reset Filters ✕
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        การ์ดข้อมูลไม่ครบ ({analytics.incompleteCount})
                       </button>
-                    )}
+
+                      {(typeFilter !== 'ALL' ||
+                        stateFilter !== 'ALL' ||
+                        assigneeFilter !== 'ALL' ||
+                        incompleteOnlyFilter ||
+                        searchQuery) && (
+                        <button
+                          onClick={() => {
+                            setTypeFilter('ALL');
+                            setStateFilter('ALL');
+                            setAssigneeFilter('ALL');
+                            setIncompleteOnlyFilter(false);
+                            setSearchQuery('');
+                          }}
+                          className="h-8 px-3 rounded-sm bg-canvas-soft hover:bg-canvas-soft-2 border border-hairline text-caption-mono text-ink"
+                        >
+                          Reset Filters ✕
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Quick Type Filter Pills (scrollable on mobile, wrapped on tablet/desktop) */}
+                  {/* Quick Type Filter Pills */}
                   <div className="flex sm:flex-wrap items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0">
                     <button
                       onClick={() => setTypeFilter('ALL')}
@@ -2211,9 +3054,7 @@ export default function App() {
                       return (
                         <button
                           key={t.type}
-                          onClick={() =>
-                            setTypeFilter(active ? 'ALL' : t.type)
-                          }
+                          onClick={() => setTypeFilter(active ? 'ALL' : t.type)}
                           className={`h-7 px-3 rounded-full text-caption-mono inline-flex items-center gap-1.5 border transition-colors shrink-0 ${
                             active
                               ? 'bg-primary text-on-primary border-ink font-medium'
@@ -2295,81 +3136,84 @@ export default function App() {
 
                 {/* Mobile Card List View (< md screens) */}
                 <div className="md:hidden divide-y divide-hairline">
-                  {filteredItems.map((item) => (
-                    <div
-                      key={item.id}
-                      className={`p-4 space-y-2.5 ${
-                        item.delayStatus === 'overdue'
-                          ? 'bg-error-soft/20'
-                          : 'bg-canvas'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <WorkItemTypeBadge type={item.type} showFull />
+                  {filteredItems.map((item) => {
+                    const incompleteReasons = getIncompleteReasons(item);
+                    return (
+                      <div
+                        key={item.id}
+                        className={`p-4 space-y-2.5 ${
+                          item.delayStatus === 'overdue'
+                            ? 'bg-error-soft/20'
+                            : 'bg-canvas'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <WorkItemTypeBadge type={item.type} showFull />
+                            <a
+                              href={item.webUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="font-mono text-caption text-link hover:underline inline-flex items-center gap-1 shrink-0"
+                            >
+                              #{item.id}
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-caption shrink-0 ${getStateBadgeStyle(
+                              item.state
+                            )}`}
+                          >
+                            {item.state}
+                          </span>
+                        </div>
+
+                        <div>
                           <a
                             href={item.webUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="font-mono text-caption text-link hover:underline inline-flex items-center gap-1 shrink-0"
+                            className="text-body-sm-strong text-ink hover:text-link line-clamp-2"
                           >
-                            #{item.id}
-                            <ExternalLink className="w-3 h-3" />
+                            {item.title}
                           </a>
+                          {incompleteReasons.length > 0 && (
+                            <div className="text-caption-mono text-warning-deep mt-1">
+                              ⚠ ข้อมูลไม่ครบ: {incompleteReasons.join(', ')}
+                            </div>
+                          )}
                         </div>
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-caption shrink-0 ${getStateBadgeStyle(
-                            item.state
-                          )}`}
-                        >
-                          {item.state}
-                        </span>
-                      </div>
 
-                      <div>
-                        <a
-                          href={item.webUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-body-sm-strong text-ink hover:text-link line-clamp-2"
-                        >
-                          {item.title}
-                        </a>
-                        {item.parentId && (
-                          <div className="text-caption-mono text-mute mt-0.5">
-                            Parent: #{item.parentId}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-caption">
+                          <div className="text-body">
+                            <span className="text-mute">ผู้รับผิดชอบ: </span>
+                            <span className="font-medium text-ink">
+                              {item.assignedTo?.name || 'Unassigned'}
+                            </span>
                           </div>
-                        )}
-                      </div>
+                          <DelayBadge item={item} />
+                        </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-caption">
-                        <div className="text-body">
-                          <span className="text-mute">ผู้รับผิดชอบ: </span>
-                          <span className="font-medium text-ink">
-                            {item.assignedTo?.name || 'Unassigned'}
+                        <div className="flex items-center justify-between pt-2 border-t border-hairline/70 font-mono text-caption text-mute">
+                          <span>
+                            {formatDateShort(item.startDate)} →{' '}
+                            {formatDateShort(item.dueDate)}
+                          </span>
+                          <span>
+                            P:{' '}
+                            <strong className="text-body">
+                              {formatNumber(item.plannedEffort)}h
+                            </strong>{' '}
+                            · A:{' '}
+                            <strong className="text-ink">
+                              {formatNumber(item.actualEffort)}h
+                            </strong>
                           </span>
                         </div>
-                        <DelayBadge item={item} />
                       </div>
-
-                      <div className="flex items-center justify-between pt-2 border-t border-hairline/70 font-mono text-caption text-mute">
-                        <span>
-                          {formatDateShort(item.startDate)} →{' '}
-                          {formatDateShort(item.dueDate)}
-                        </span>
-                        <span>
-                          P:{' '}
-                          <strong className="text-body">
-                            {formatNumber(item.plannedEffort)}h
-                          </strong>{' '}
-                          · A:{' '}
-                          <strong className="text-ink">
-                            {formatNumber(item.actualEffort)}h
-                          </strong>
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                   {filteredItems.length === 0 && (
                     <div className="py-12 px-4 text-center text-body-md text-mute">
                       ไม่พบรายการการ์ดที่ตรงกับเงื่อนไขการค้นหา
@@ -2386,7 +3230,7 @@ export default function App() {
                           ID
                         </th>
                         <th className="py-2.5 px-3 text-caption-mono uppercase text-body">
-                          TYPE (ประเภทการ์ด)
+                          TYPE
                         </th>
                         <th className="py-2.5 px-3 text-caption-mono uppercase text-body">
                           TITLE
@@ -2401,7 +3245,7 @@ export default function App() {
                           START → DUE DATE
                         </th>
                         <th className="py-2.5 px-3 text-caption-mono uppercase text-body">
-                          DELAY / OVERDUE
+                          STATUS / REVIEW / DELAY
                         </th>
                         <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
                           PLANNED
@@ -2412,68 +3256,80 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-hairline text-body-sm">
-                      {filteredItems.map((item) => (
-                        <tr
-                          key={item.id}
-                          className={`hover:bg-canvas-soft transition-colors ${
-                            item.delayStatus === 'overdue'
-                              ? 'bg-error-soft/20'
-                              : ''
-                          }`}
-                        >
-                          <td className="py-2.5 px-3 font-mono text-caption whitespace-nowrap">
-                            <a
-                              href={item.webUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-link hover:underline inline-flex items-center gap-1"
-                            >
-                              #{item.id}
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">
-                            <WorkItemTypeBadge type={item.type} showFull />
-                          </td>
-                          <td className="py-2.5 px-3 max-w-md">
-                            <div className="text-ink font-medium line-clamp-2">
-                              {item.title}
-                            </div>
-                            {item.parentId && (
-                              <div className="text-caption-mono text-mute mt-0.5">
-                                Parent: #{item.parentId}
+                      {filteredItems.map((item) => {
+                        const incompleteReasons = getIncompleteReasons(item);
+                        return (
+                          <tr
+                            key={item.id}
+                            className={`hover:bg-canvas-soft transition-colors ${
+                              item.delayStatus === 'overdue'
+                                ? 'bg-error-soft/20'
+                                : ''
+                            }`}
+                          >
+                            <td className="py-2.5 px-3 font-mono text-caption whitespace-nowrap">
+                              <a
+                                href={item.webUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-link hover:underline inline-flex items-center gap-1"
+                              >
+                                #{item.id}
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <WorkItemTypeBadge type={item.type} showFull />
+                            </td>
+                            <td className="py-2.5 px-3 max-w-md">
+                              <div className="text-ink font-medium line-clamp-2">
+                                {item.title}
                               </div>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">
-                            <span
-                              className={`px-2.5 py-0.5 rounded-full text-caption ${getStateBadgeStyle(
-                                item.state
-                              )}`}
-                            >
-                              {item.state}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap text-body">
-                            {item.assignedTo?.name || (
-                              <span className="text-mute">Unassigned</span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap font-mono text-caption text-mute">
-                            {formatDateShort(item.startDate)} →{' '}
-                            {formatDateShort(item.dueDate)}
-                          </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">
-                            <DelayBadge item={item} />
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-body">
-                            {formatNumber(item.plannedEffort)}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-ink font-medium">
-                            {formatNumber(item.actualEffort)}
-                          </td>
-                        </tr>
-                      ))}
+                              <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                                {item.parentId && (
+                                  <span className="text-caption-mono text-mute">
+                                    Parent: #{item.parentId}
+                                  </span>
+                                )}
+                                {incompleteReasons.length > 0 && (
+                                  <span className="px-1.5 py-0.2 rounded-xs bg-warning-soft text-warning-deep text-[10px] font-mono">
+                                    ข้อมูลไม่ครบ: {incompleteReasons.join(', ')}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full text-caption ${getStateBadgeStyle(
+                                  item.state
+                                )}`}
+                              >
+                                {item.state}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap text-body">
+                              {item.assignedTo?.name || (
+                                <span className="text-warning-deep font-mono text-caption">
+                                  Unassigned
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap font-mono text-caption text-mute">
+                              {formatDateShort(item.startDate)} →{' '}
+                              {formatDateShort(item.dueDate)}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <DelayBadge item={item} />
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono text-body">
+                              {formatNumber(item.plannedEffort)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono text-ink font-medium">
+                              {formatNumber(item.actualEffort)}
+                            </td>
+                          </tr>
+                        );
+                      })}
                       {filteredItems.length === 0 && (
                         <tr>
                           <td
@@ -2490,11 +3346,11 @@ export default function App() {
               </section>
             )}
 
-            {/* VISUAL EXECUTIVE SPRINT REPORT */}
-            {(activeTab === 'report' || activeTab === 'overview') && (
+            {/* TAB: REPORT ONLY */}
+            {activeTab === 'report' && (
               <SprintReportView
                 config={config}
-                selectedTeam={selectedTeam}
+                selectedTeam={selectedTeamLabel}
                 currentIterationObj={currentIterationObj}
                 compareIterationObj={compareIterationObj}
                 selectedIterationPath={selectedIterationPath}
@@ -2510,6 +3366,27 @@ export default function App() {
         )}
       </main>
 
+      {/* Member Profile Modal */}
+      {selectedProfileMember && (
+        <MemberProfileModal
+          member={selectedProfileMember}
+          iteration={currentIterationObj}
+          capacities={sprintData.capacities}
+          teamDaysOff={sprintData.teamDaysOff}
+          customHolidaysMap={customHolidaysMap}
+          onClose={() => setSelectedProfileMember(null)}
+        />
+      )}
+
+      {/* Floating AI Chatbot with Token Input */}
+      <AIChatBot
+        config={config}
+        selectedTeams={selectedTeams}
+        iteration={currentIterationObj}
+        analytics={analytics}
+        items={sprintData.items}
+      />
+
       {/* Footer */}
       <footer className="bg-canvas border-t border-hairline py-6 sm:py-8 px-4 sm:px-6 mt-10 sm:mt-16 pb-20 sm:pb-8 print:hidden">
         <div className="max-w-page mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 text-body-sm text-body text-center sm:text-left">
@@ -2524,33 +3401,12 @@ export default function App() {
             </span>
           </div>
           <div className="text-caption-mono text-mute">
-            CONNECTED TO {config.org} / {config.project} · REST API v7.1
+            {session.mode === 'csv'
+              ? 'CSV OFFLINE WORKSPACE'
+              : `CONNECTED TO ${config.org} / ${config.project} · REST API v7.1`}
           </div>
         </div>
       </footer>
-
-      {/* Floating Copy Summary Icon Bubble (Bottom-Right, Mobile & Tablet Friendly) */}
-      <button
-        onClick={handleCopyReport}
-        title="Copy Summary (คัดลอกสรุปภาพรวม Sprint)"
-        aria-label="Copy Summary"
-        className="group fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 w-12 h-12 rounded-full bg-primary text-on-primary hover:bg-ink/90 shadow-level-4 border border-white/10 inline-flex items-center justify-center transition-all hover:scale-105 active:scale-95 touch-manipulation print:hidden"
-      >
-        {copiedReport ? (
-          <Check className="w-5 h-5 text-cyan" />
-        ) : (
-          <Copy className="w-5 h-5" />
-        )}
-        <span
-          className={`pointer-events-none absolute right-full mr-3 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1.5 text-caption font-medium text-on-primary shadow-level-3 transition-all ${
-            copiedReport
-              ? 'opacity-100 translate-x-0'
-              : 'opacity-0 translate-x-1 sm:group-hover:opacity-100 sm:group-hover:translate-x-0'
-          }`}
-        >
-          {copiedReport ? 'Copied! คัดลอกแล้ว' : 'Copy Summary'}
-        </span>
-      </button>
     </div>
   );
 }

@@ -1,4 +1,12 @@
 const DONE_STATES = new Set(['Done', 'Closed', 'Resolved', 'Completed']);
+const REVIEW_STATES = new Set(['Code Review', 'In Review']);
+
+function isCodeReviewState(state) {
+  if (!state) return false;
+  const s = String(state).trim();
+  if (REVIEW_STATES.has(s)) return true;
+  return s.toLowerCase().includes('review');
+}
 
 function toLocalDayKey(dateInput) {
   if (!dateInput) return null;
@@ -155,6 +163,13 @@ function createAdoRequestHelpers({ org, project, pat }) {
     const assigned = f['System.AssignedTo'];
     const state = f['System.State'] || 'Unknown';
     const isDone = DONE_STATES.has(state);
+    const isReview = isCodeReviewState(state);
+
+    const rawWorkItemType = String(f['System.WorkItemType'] || 'Unknown').trim();
+    const normalizedWorkItemType = rawWorkItemType.toLowerCase().includes('bug')
+      ? 'Bug'
+      : rawWorkItemType;
+    const isTestCard = rawWorkItemType.toLowerCase().includes('test');
 
     const plannedEffort =
       Number(
@@ -277,7 +292,18 @@ function createAdoRequestHelpers({ org, project, pat }) {
     let delayStatus = 'no-date';
 
     const delayRefDueKey = explicitDueDayKey || dueDayKey;
-    if (assigned && delayRefDueKey && state !== 'Removed') {
+
+    // Test cards are NEVER counted as delayed; Code Review cards show as 'in-review'
+    if (isTestCard) {
+      delayStatus = isDone ? 'completed-ontime' : 'on-track';
+      delayDays = 0;
+    } else if (isReview) {
+      delayStatus = 'in-review';
+      if (delayRefDueKey) {
+        const diff = diffDaysBetweenKeys(todayDayKey, delayRefDueKey);
+        delayDays = Math.max(0, diff);
+      }
+    } else if (assigned && delayRefDueKey && state !== 'Removed') {
       if (!isDone) {
         const diff = diffDaysBetweenKeys(todayDayKey, delayRefDueKey);
         delayDays = diff;
@@ -300,11 +326,6 @@ function createAdoRequestHelpers({ org, project, pat }) {
         }
       }
     }
-
-    const rawWorkItemType = String(f['System.WorkItemType'] || 'Unknown').trim();
-    const normalizedWorkItemType = rawWorkItemType.toLowerCase().includes('bug')
-      ? 'Bug'
-      : rawWorkItemType;
 
     let parentId = null;
     if (f['System.Parent']) {
@@ -361,24 +382,39 @@ function createAdoRequestHelpers({ org, project, pat }) {
       }
     }
 
+    const tags = f['System.Tags']
+      ? f['System.Tags']
+          .split(';')
+          .map((t) => t.trim())
+          .filter(Boolean)
+      : [];
+
+    const titleStr = f['System.Title'] || '(No Title)';
+    const stateLower = state.toLowerCase();
+    const titleLower = titleStr.toLowerCase();
+    const isDraft =
+      stateLower === 'draft' ||
+      stateLower === 'new' ||
+      stateLower === 'proposed' ||
+      titleLower.startsWith('[draft]') ||
+      titleLower.startsWith('draft:') ||
+      titleLower.includes('(draft)') ||
+      tags.some((t) => t.toLowerCase().includes('draft'));
+
     return {
       id: item.id,
-      title: f['System.Title'] || '(No Title)',
+      title: titleStr,
       type: normalizedWorkItemType,
       rawType: rawWorkItemType,
       state,
+      isDraft,
       reason: f['System.Reason'] || '',
       boardColumn: f['System.BoardColumn'] || '',
       areaPath: f['System.AreaPath'] || '',
       iterationPath: f['System.IterationPath'] || '',
       parentId,
       priority: f['Microsoft.VSTS.Common.Priority'] ?? null,
-      tags: f['System.Tags']
-        ? f['System.Tags']
-            .split(';')
-            .map((t) => t.trim())
-            .filter(Boolean)
-        : [],
+      tags,
       assignedTo: assigned
         ? {
             name: assigned.displayName,
@@ -430,6 +466,32 @@ function sendJson(res, statusCode, data) {
   res.end(JSON.stringify(data));
 }
 
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    if (req.body && typeof req.body === 'object') {
+      return resolve(req.body);
+    }
+    if (typeof req.body === 'string' && req.body.trim()) {
+      try {
+        return resolve(JSON.parse(req.body));
+      } catch (e) {
+        return reject(e);
+      }
+    }
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch (e) {
+        reject(e);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
 export async function handleApiRequest(req, res) {
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
@@ -449,6 +511,202 @@ export async function handleApiRequest(req, res) {
 
   // Normalize route name regardless of whether called via /api/xyz or /xyz
   const route = pathname.replace(/^\/api/, '').replace(/\/$/, '') || '/';
+
+  // Stateless AI Chat Proxy (avoids browser CORS blocks for TokenMe, Claude, DeepSeek, Custom endpoints; stores nothing)
+  if (route === '/ai-chat' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const {
+        provider = 'custom',
+        endpoint = '',
+        apiKey = '',
+        model = '',
+        systemInstruction = '',
+        messages = [],
+        userPrompt = '',
+      } = body;
+
+      const cleanKey = String(apiKey || '').trim();
+      const cleanModel = String(model || '').trim();
+      let cleanEndpoint = String(endpoint || '').trim();
+
+      if (provider === 'claude') {
+        const targetUrl =
+          cleanEndpoint || 'https://api.anthropic.com/v1/messages';
+        const upstreamRes = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': cleanKey,
+            'anthropic-version': '2023-06-01',
+          },
+          body: JSON.stringify({
+            model: cleanModel || 'claude-3-5-sonnet-latest',
+            max_tokens: 1024,
+            system: systemInstruction,
+            messages: [
+              ...messages.map((m) => ({
+                role: m.role === 'assistant' ? 'assistant' : 'user',
+                content: m.text || m.content || '',
+              })),
+              { role: 'user', content: userPrompt },
+            ],
+          }),
+        });
+        const data = await upstreamRes.json().catch(() => ({}));
+        if (!upstreamRes.ok) {
+          sendJson(res, upstreamRes.status, {
+            error:
+              data.error?.message ||
+              data.message ||
+              `Claude API Error (${upstreamRes.status})`,
+          });
+          return;
+        }
+        sendJson(res, 200, {
+          reply:
+            data.content?.[0]?.text ||
+            'ไม่สามารถประมวลผลคำตอบจาก Claude ได้',
+        });
+        return;
+      }
+
+      if (provider === 'gemini') {
+        const geminiModel = cleanModel || 'gemini-2.0-flash';
+        const baseUrl = (
+          cleanEndpoint || 'https://generativelanguage.googleapis.com/v1beta'
+        ).replace(/\/$/, '');
+        const targetUrl = `${baseUrl}/models/${encodeURIComponent(
+          geminiModel
+        )}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+        const upstreamRes = await fetch(targetUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: systemInstruction }],
+            },
+            contents: [
+              ...messages.map((m) => ({
+                role: m.role === 'assistant' ? 'model' : 'user',
+                parts: [{ text: m.text || m.content || '' }],
+              })),
+              {
+                role: 'user',
+                parts: [{ text: userPrompt }],
+              },
+            ],
+          }),
+        });
+        const data = await upstreamRes.json().catch(() => ({}));
+        if (!upstreamRes.ok) {
+          sendJson(res, upstreamRes.status, {
+            error:
+              data.error?.message ||
+              `Gemini API Error (${upstreamRes.status})`,
+          });
+          return;
+        }
+        sendJson(res, 200, {
+          reply:
+            data.candidates?.[0]?.content?.parts?.[0]?.text ||
+            'ไม่สามารถประมวลผลคำตอบจาก Gemini ได้',
+        });
+        return;
+      }
+
+      // OpenAI / TokenMe / OpenRouter / Groq / DeepSeek / Custom OpenAI-Compatible
+      if (!cleanEndpoint) {
+        cleanEndpoint = 'https://api.openai.com/v1/chat/completions';
+      } else if (
+        !cleanEndpoint.endsWith('/chat/completions') &&
+        !cleanEndpoint.includes('/chat/completions?')
+      ) {
+        // Auto-append /chat/completions if user only pasted base URL like https://api.tokenme.limited/api/v1
+        cleanEndpoint = cleanEndpoint.replace(/\/$/, '') + '/chat/completions';
+      }
+
+      const headers = {
+        'Content-Type': 'application/json',
+      };
+      if (cleanKey) {
+        headers.Authorization = `Bearer ${cleanKey}`;
+      }
+
+      // Build messages payload; some models (e.g. google/gemma-*-it on OpenAI-compatible gateways) reject "system" role,
+      // so we try with system role first and automatically fallback to merging system instruction into user message if 400 occurs.
+      const buildChatMessages = (useSystemRole) => {
+        const history = messages.map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' : 'user',
+          content: m.text || m.content || '',
+        }));
+        if (useSystemRole) {
+          return [
+            { role: 'system', content: systemInstruction },
+            ...history,
+            { role: 'user', content: userPrompt },
+          ];
+        }
+        return [
+          ...history,
+          {
+            role: 'user',
+            content: `${systemInstruction}\n\n---\nคำถามจากผู้ใช้: ${userPrompt}`,
+          },
+        ];
+      };
+
+      const isGemmaModel = cleanModel.toLowerCase().includes('gemma');
+      let upstreamRes = await fetch(cleanEndpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: cleanModel || 'gpt-4o-mini',
+          messages: buildChatMessages(!isGemmaModel),
+        }),
+      });
+
+      // Fallback without system role if 400 Bad Request returned
+      if (!upstreamRes.ok && upstreamRes.status === 400 && !isGemmaModel) {
+        upstreamRes = await fetch(cleanEndpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: cleanModel || 'gpt-4o-mini',
+            messages: buildChatMessages(false),
+          }),
+        });
+      }
+
+      const data = await upstreamRes.json().catch(() => ({}));
+      if (!upstreamRes.ok) {
+        const errMsg =
+          typeof data.error === 'string'
+            ? data.error
+            : data.error?.message ||
+              data.message ||
+              data.detail ||
+              `AI API Error (${upstreamRes.status})`;
+        sendJson(res, upstreamRes.status, { error: errMsg });
+        return;
+      }
+
+      const replyText =
+        data.choices?.[0]?.message?.content ||
+        data.choices?.[0]?.text ||
+        data.reply ||
+        data.output ||
+        'ไม่สามารถประมวลผลคำตอบจากผู้ให้บริการ AI ได้';
+
+      sendJson(res, 200, { reply: replyText });
+      return;
+    } catch (aiErr) {
+      sendJson(res, 500, {
+        error: aiErr.message || 'ไม่สามารถเชื่อมต่อกับ AI Endpoint ที่ระบุได้',
+      });
+      return;
+    }
+  }
 
   const getParam = (name) =>
     req.query?.[name] || parsedUrl.searchParams.get(name) || '';
@@ -509,17 +767,22 @@ export async function handleApiRequest(req, res) {
     }
 
     if (route === '/iterations') {
-      const team = getParam('team');
-      if (!team) {
+      const teamParam = getParam('team');
+      const teamList = teamParam
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const primaryTeam = teamList[0] || '';
+      if (!primaryTeam) {
         sendJson(res, 400, { error: 'Missing team parameter' });
         return;
       }
       const [iterData, fieldData] = await Promise.all([
         adoFetch(
-          `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(team)}/_apis/work/teamsettings/iterations?api-version=7.1`
+          `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(primaryTeam)}/_apis/work/teamsettings/iterations?api-version=7.1`
         ),
         adoFetch(
-          `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(team)}/_apis/work/teamsettings/teamfieldvalues?api-version=7.1`
+          `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(primaryTeam)}/_apis/work/teamsettings/teamfieldvalues?api-version=7.1`
         ).catch(() => ({ values: [] })),
       ]);
 
@@ -541,57 +804,83 @@ export async function handleApiRequest(req, res) {
     }
 
     if (route === '/sprint-items') {
-      const team = getParam('team');
+      const teamsParam = getParam('teams') || getParam('team');
+      const teamList = teamsParam
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
       const iterationPath = getParam('iterationPath');
       const iterationId = getParam('iterationId');
-      const filterByTeamArea = getParam('filterByTeamArea') !== 'false';
 
       if (!iterationPath) {
         sendJson(res, 400, { error: 'Missing iterationPath parameter' });
         return;
       }
 
+      // Fetch AreaPaths, Capacities, and DaysOff across all selected teams in parallel
+      const perTeamMeta = await Promise.all(
+        teamList.map(async (tName) => {
+          // Resolve team-specific iterationId if multiple teams are selected
+          let resolvedIterId = iterationId;
+          if (teamList.length > 1 || !resolvedIterId) {
+            const tIters = await adoFetch(
+              `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(tName)}/_apis/work/teamsettings/iterations?api-version=7.1`
+            ).catch(() => ({ value: [] }));
+            const matched = (tIters.value || []).find(
+              (x) => x.path === iterationPath || x.name === iterationPath.split('\\').pop()
+            );
+            if (matched?.id) resolvedIterId = matched.id;
+          }
+
+          const [fieldData, capData, daysOffData] = await Promise.all([
+            adoFetch(
+              `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(tName)}/_apis/work/teamsettings/teamfieldvalues?api-version=7.1`
+            ).catch(() => ({ values: [] })),
+            resolvedIterId
+              ? adoFetch(
+                  `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(tName)}/_apis/work/teamsettings/iterations/${encodeURIComponent(resolvedIterId)}/capacities?api-version=7.1`
+                ).catch(() => ({ teamMembers: [] }))
+              : Promise.resolve({ teamMembers: [] }),
+            resolvedIterId
+              ? adoFetch(
+                  `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(tName)}/_apis/work/teamsettings/iterations/${encodeURIComponent(resolvedIterId)}/teamdaysoff?api-version=7.1`
+                ).catch(() => ({ daysOff: [] }))
+              : Promise.resolve({ daysOff: [] }),
+          ]);
+
+          return {
+            teamName: tName,
+            areaPaths: fieldData.values || [],
+            teamMembers: capData.teamMembers || [],
+            daysOff: daysOffData.daysOff || [],
+          };
+        })
+      );
+
+      const allAreaPaths = perTeamMeta.flatMap((m) => m.areaPaths);
       let areaClause = '';
-      let areaPaths = [];
-      if (team && filterByTeamArea) {
-        const fieldData = await adoFetch(
-          `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(team)}/_apis/work/teamsettings/teamfieldvalues?api-version=7.1`
-        ).catch(() => ({ values: [] }));
-        areaPaths = fieldData.values || [];
-        if (areaPaths.length > 0) {
-          const clauses = areaPaths.map((ap) => {
-            const escaped = ap.value.replace(/'/g, "''");
-            const op = ap.includeChildren ? 'UNDER' : '=';
-            return `[System.AreaPath] ${op} '${escaped}'`;
-          });
-          areaClause = ` AND (${clauses.join(' OR ')})`;
-        }
+      if (allAreaPaths.length > 0) {
+        const clauses = allAreaPaths.map((ap) => {
+          const escaped = ap.value.replace(/'/g, "''");
+          const op = ap.includeChildren ? 'UNDER' : '=';
+          return `[System.AreaPath] ${op} '${escaped}'`;
+        });
+        areaClause = ` AND (${clauses.join(' OR ')})`;
       }
 
       const escapedIter = iterationPath.replace(/'/g, "''");
       const wiqlQuery = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.IterationPath] UNDER '${escapedIter}'${areaClause} ORDER BY [Microsoft.VSTS.Common.BacklogPriority] ASC, [System.Id] ASC`;
 
-      const [wiqlData, capData, daysOffData, publicHolidays] =
-        await Promise.all([
-          adoFetch(
-            `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/wit/wiql?api-version=7.1`,
-            {
-              method: 'POST',
-              body: JSON.stringify({ query: wiqlQuery }),
-            }
-          ),
-          team && iterationId
-            ? adoFetch(
-                `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(team)}/_apis/work/teamsettings/iterations/${encodeURIComponent(iterationId)}/capacities?api-version=7.1`
-              ).catch(() => ({ teamMembers: [] }))
-            : Promise.resolve({ teamMembers: [] }),
-          team && iterationId
-            ? adoFetch(
-                `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(team)}/_apis/work/teamsettings/iterations/${encodeURIComponent(iterationId)}/teamdaysoff?api-version=7.1`
-              ).catch(() => ({ daysOff: [] }))
-            : Promise.resolve({ daysOff: [] }),
-          fetchPublicHolidays(),
-        ]);
+      const [wiqlData, publicHolidays] = await Promise.all([
+        adoFetch(
+          `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/wit/wiql?api-version=7.1`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ query: wiqlQuery }),
+          }
+        ),
+        fetchPublicHolidays(),
+      ]);
 
       const workItemIds = (wiqlData.workItems || []).map((w) => w.id);
       const rawItems = await fetchWorkItemsByIds(workItemIds);
@@ -638,28 +927,52 @@ export async function handleApiRequest(req, res) {
         await fetchWorkItemsByIds(missingParentIds);
       const externalParents = rawExternalParents.map(mapWorkItem);
 
-      const capacities = (capData.teamMembers || []).map((tm) => {
-        const capacityPerDay = (tm.activities || []).reduce(
-          (sum, a) => sum + (Number(a.capacityPerDay) || 0),
-          0
-        );
-        const activities = (tm.activities || [])
-          .map((a) => a.name)
-          .filter(Boolean);
-        return {
-          id: tm.teamMember?.id || '',
-          name: tm.teamMember?.displayName || 'Unknown',
-          email: tm.teamMember?.uniqueName || '',
-          avatar: tm.teamMember?.imageUrl || '',
-          capacityPerDay,
-          activities,
-          daysOff: tm.daysOff || [],
-        };
-      });
+      // Merge capacities across all selected teams by member displayName
+      const mergedCapMap = new Map();
+      for (const meta of perTeamMeta) {
+        for (const tm of meta.teamMembers) {
+          const name = tm.teamMember?.displayName || 'Unknown';
+          const capacityPerDay = (tm.activities || []).reduce(
+            (sum, a) => sum + (Number(a.capacityPerDay) || 0),
+            0
+          );
+          const activities = (tm.activities || [])
+            .map((a) => a.name)
+            .filter(Boolean);
+
+          if (!mergedCapMap.has(name)) {
+            mergedCapMap.set(name, {
+              id: tm.teamMember?.id || '',
+              name,
+              email: tm.teamMember?.uniqueName || '',
+              avatar: tm.teamMember?.imageUrl || '',
+              capacityPerDay,
+              activities: [...new Set(activities)],
+              daysOff: [...(tm.daysOff || [])],
+            });
+          } else {
+            const existing = mergedCapMap.get(name);
+            existing.capacityPerDay = Math.max(
+              existing.capacityPerDay,
+              capacityPerDay
+            );
+            existing.activities = [
+              ...new Set([...existing.activities, ...activities]),
+            ];
+            existing.daysOff = [...existing.daysOff, ...(tm.daysOff || [])];
+          }
+        }
+      }
+      const capacities = Array.from(mergedCapMap.values());
 
       // Merge Azure DevOps teamDaysOff + MyHora Thai Holidays + Chinese New Year
+      const allAdoDaysOff = perTeamMeta.flatMap((m) => m.daysOff);
       const mergedTeamDaysOff = [
-        ...(daysOffData.daysOff || []),
+        ...allAdoDaysOff.map((d) => ({
+          ...d,
+          name: d.name || 'วันหยุดทีม (Azure DevOps)',
+          type: 'team-dayoff',
+        })),
         ...publicHolidays.map((h) => ({
           start: h.start,
           end: h.end,
@@ -669,10 +982,11 @@ export async function handleApiRequest(req, res) {
       ];
 
       sendJson(res, 200, {
-        team,
+        team: teamList.join(', '),
+        teams: teamList,
         iterationPath,
         iterationId,
-        areaPaths,
+        areaPaths: allAreaPaths,
         totalCount: items.length,
         items,
         externalParents,
@@ -684,36 +998,45 @@ export async function handleApiRequest(req, res) {
     }
 
     if (route === '/pull-requests') {
-      const team = getParam('team');
+      const teamsParam = getParam('teams') || getParam('team');
+      const teamList = teamsParam
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
       const status = getParam('status') || 'active';
-      const scope = getParam('scope') || 'team'; // 'team' | 'all'
       const extraMembersParam = getParam('extraMembers');
       const extraMemberNames = extraMembersParam
         .split(',')
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean);
 
-      const [projData, teamMembersData, prsData] = await Promise.all([
+      const [projData, teamMembersDataList, prsData] = await Promise.all([
         adoFetch(
           `https://dev.azure.com/${encodeURIComponent(org)}/_apis/projects/${encodeURIComponent(project)}?api-version=7.1`
         ),
-        team
-          ? adoFetch(
-              `https://dev.azure.com/${encodeURIComponent(org)}/_apis/projects/${encodeURIComponent(project)}/teams/${encodeURIComponent(team)}/members?api-version=7.1`
-            ).catch(() => ({ value: [] }))
-          : Promise.resolve({ value: [] }),
+        teamList.length > 0
+          ? Promise.all(
+              teamList.map((tName) =>
+                adoFetch(
+                  `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/teams/${encodeURIComponent(tName)}/members?api-version=7.1`
+                ).catch(() => ({ value: [] }))
+              )
+            )
+          : Promise.resolve([]),
         adoFetch(
           `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/git/pullrequests?searchCriteria.status=${encodeURIComponent(status)}&$top=100&api-version=7.1`
         ),
       ]);
 
       const projectId = projData.id;
-      const teamMembers = (teamMembersData.value || []).map((m) => ({
-        id: m.identity?.id || '',
-        name: m.identity?.displayName || '',
-        email: m.identity?.uniqueName || '',
-        avatar: m.identity?.imageUrl || '',
-      }));
+      const teamMembers = teamMembersDataList
+        .flatMap((d) => d.value || [])
+        .map((m) => ({
+          id: m.identity?.id || '',
+          name: m.identity?.displayName || '',
+          email: m.identity?.uniqueName || '',
+          avatar: m.identity?.imageUrl || '',
+        }));
 
       const teamMemberIds = new Set(
         teamMembers.map((m) => m.id).filter(Boolean)
@@ -731,16 +1054,18 @@ export async function handleApiRequest(req, res) {
       };
 
       const allPrs = prsData.value || [];
-      const filteredPrs =
-        scope === 'all' || !team
-          ? allPrs.slice(0, 35)
-          : allPrs
-              .filter(
-                (pr) =>
-                  isInTeam(pr.createdBy) ||
-                  (pr.reviewers || []).some((r) => isInTeam(r))
-              )
-              .slice(0, 35);
+      const teamMatchedPrs =
+        teamList.length === 0
+          ? allPrs
+          : allPrs.filter(
+              (pr) =>
+                isInTeam(pr.createdBy) ||
+                (pr.reviewers || []).some((r) => isInTeam(r))
+            );
+      // Fallback to allPrs if no team member match found
+      const filteredPrs = (
+        teamMatchedPrs.length > 0 ? teamMatchedPrs : allPrs
+      ).slice(0, 40);
 
       // Fetch Policy Evaluations, PR Statuses, and Work Item refs for each PR in parallel
       const prDetailsList = await Promise.all(
@@ -824,6 +1149,8 @@ export async function handleApiRequest(req, res) {
           title: mapped.title,
           type: mapped.type,
           state: mapped.state,
+          isDraft: mapped.isDraft,
+          tags: mapped.tags || [],
           webUrl: mapped.webUrl,
         });
       }
@@ -874,33 +1201,39 @@ export async function handleApiRequest(req, res) {
 
           const pipelines = [];
           for (const pol of policies) {
+            if (pol.configuration?.isEnabled === false) continue;
             const pType = pol.configuration?.type?.displayName || '';
             if (pType === 'Build') {
               const buildId = pol.context?.buildId || null;
               const buildObj = buildId ? buildMap.get(buildId) : null;
               const isExpired = Boolean(pol.context?.isExpired);
-              const polStatus = pol.status || 'queued';
+              const polStatus = (pol.status || 'queued').toLowerCase();
+              const buildStatus = (buildObj?.status || '').toLowerCase();
+              const buildResult = (buildObj?.result || '').toLowerCase();
 
+              // Accurate pipeline state matching Azure DevOps UI (do not falsely show 'expired' when build succeeded/passed or not triggered)
               let state = 'queued';
               if (
-                polStatus === 'rejected' ||
+                buildResult === 'failed' ||
+                buildResult === 'canceled' ||
                 polStatus === 'broken' ||
-                buildObj?.result === 'failed' ||
-                buildObj?.result === 'canceled'
+                (polStatus === 'rejected' && !isExpired && buildResult !== 'succeeded')
               ) {
                 state = 'failed';
               } else if (
-                buildObj?.status === 'inProgress' ||
+                buildStatus === 'inprogress' ||
+                buildStatus === 'postponed' ||
                 polStatus === 'running'
               ) {
                 state = 'running';
-              } else if (isExpired) {
-                state = 'expired';
               } else if (
                 polStatus === 'approved' ||
-                buildObj?.result === 'succeeded'
+                buildResult === 'succeeded' ||
+                buildResult === 'partiallysucceeded'
               ) {
                 state = 'passed';
+              } else {
+                state = 'queued';
               }
 
               pipelines.push({
@@ -908,6 +1241,7 @@ export async function handleApiRequest(req, res) {
                 name:
                   pol.context?.buildDefinitionName ||
                   buildObj?.definitionName ||
+                  pol.configuration?.settings?.displayName ||
                   'PR Build Pipeline',
                 type: 'build-policy',
                 state,
@@ -943,10 +1277,12 @@ export async function handleApiRequest(req, res) {
 
           for (const st of latestStatusByKey.values()) {
             const rawState = (st.state || 'pending').toLowerCase();
+            if (rawState === 'notapplicable') continue;
             let state = 'running';
             if (rawState === 'succeeded') state = 'passed';
             else if (rawState === 'failed' || rawState === 'error')
               state = 'failed';
+            else if (rawState === 'pending') state = 'queued';
 
             pipelines.push({
               id: `status-${st.id}`,
@@ -964,14 +1300,10 @@ export async function handleApiRequest(req, res) {
           let pipelineHealth = 'none';
           if (pipelines.some((p) => p.state === 'failed')) {
             pipelineHealth = 'failed';
-          } else if (
-            pipelines.some(
-              (p) => p.state === 'running' || p.state === 'queued'
-            )
-          ) {
+          } else if (pipelines.some((p) => p.state === 'running')) {
             pipelineHealth = 'running';
-          } else if (pipelines.some((p) => p.state === 'expired')) {
-            pipelineHealth = 'expired';
+          } else if (pipelines.some((p) => p.state === 'queued')) {
+            pipelineHealth = 'queued';
           } else if (pipelines.length > 0) {
             pipelineHealth = 'passed';
           }
@@ -980,12 +1312,15 @@ export async function handleApiRequest(req, res) {
             .map((ref) => workItemMap.get(String(ref.id)))
             .filter(Boolean);
 
+          const hasDraftCards = linkedWorkItems.some((wi) => wi.isDraft);
+
           return {
             pullRequestId: pr.pullRequestId,
             title: pr.title || '(No Title)',
             description: pr.description || '',
             status: pr.status || 'active',
             isDraft: Boolean(pr.isDraft),
+            hasDraftCards,
             creationDate: pr.creationDate || null,
             closedDate: pr.closedDate || null,
             mergeStatus: pr.mergeStatus || 'unknown',
@@ -1027,9 +1362,8 @@ export async function handleApiRequest(req, res) {
       );
 
       sendJson(res, 200, {
-        team,
+        team: teamList.join(', '),
         status,
-        scope,
         totalProjectActivePrs: allPrs.length,
         teamMembersCount: teamMembers.length,
         pullRequests,

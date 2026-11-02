@@ -152,6 +152,7 @@ function buildSprintBurndown(
         day: '2-digit',
         month: 'short',
       }),
+      shortLabel: `/${cursor.getMonth() + 1}`,
       weekdayShort: cursor.toLocaleDateString('th-TH', { weekday: 'short' }),
       isWeekend,
       isHoliday,
@@ -1020,7 +1021,11 @@ export default function SprintReportView({
                             />
                           )}
 
-                          {/* X-Axis Day Label */}
+                          {/* X-Axis Day Label (adaptive: full -> d/m -> every Nth d/m) */}
+                          {(() => {
+                            const step = colW >= 26 ? 1 : Math.ceil(26 / Math.max(1, colW));
+                            return (step === 1 || i % step === 0 || d.isToday);
+                          })() && (
                           <text
                             x={x}
                             y={chartGeom.height - 20}
@@ -1035,8 +1040,10 @@ export default function SprintReportView({
                                 : 'fill-body'
                             }`}
                           >
-                            {d.label}
+                            {colW >= 44 ? d.label : d.shortLabel}
                           </text>
+                          )}
+                          {colW >= 30 && (
                           <text
                             x={x}
                             y={chartGeom.height - 7}
@@ -1049,6 +1056,7 @@ export default function SprintReportView({
                               ? 'หยุด'
                               : d.weekdayShort}
                           </text>
+                          )}
 
                           {/* Invisible full-height hit target for hover */}
                           <rect

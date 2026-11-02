@@ -20,7 +20,9 @@
     --color-link: 0 112 243;              /* #0070f3 */
     --color-link-deep: 7 97 209;          /* #0761d1 */
     --color-link-bg-soft: 211 229 255;    /* #d3e5ff */
-    --color-success: 0 112 243;           /* #0070f3 */
+    --color-success: 16 185 129;          /* #10b981 */
+    --color-success-soft: 209 250 229;    /* #d1fae5 */
+    --color-success-deep: 4 120 87;       /* #047857 */
     --color-error: 238 0 0;               /* #ee0000 */
     --color-error-soft: 247 212 214;      /* #f7d4d6 */
     --color-error-deep: 197 0 0;          /* #c50000 */
@@ -64,7 +66,9 @@
     --color-link: 96 160 240;
     --color-link-deep: 140 186 245;
     --color-link-bg-soft: 30 48 74;
-    --color-success: 50 145 255;
+    --color-success: 16 185 129;
+    --color-success-soft: 12 52 38;
+    --color-success-deep: 110 231 183;
     --color-error: 248 113 113;
     --color-error-soft: 61 20 23;
     --color-error-deep: 252 165 165;
@@ -313,4 +317,3 @@
     page-break-inside: avoid;
   }
 }
-

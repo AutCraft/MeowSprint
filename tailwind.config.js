@@ -19,6 +19,8 @@ export default {
         'link-deep': 'rgb(var(--color-link-deep) / <alpha-value>)',
         'link-bg-soft': 'rgb(var(--color-link-bg-soft) / <alpha-value>)',
         success: 'rgb(var(--color-success) / <alpha-value>)',
+        'success-soft': 'rgb(var(--color-success-soft) / <alpha-value>)',
+        'success-deep': 'rgb(var(--color-success-deep) / <alpha-value>)',
         error: 'rgb(var(--color-error) / <alpha-value>)',
         'error-soft': 'rgb(var(--color-error-soft) / <alpha-value>)',
         'error-deep': 'rgb(var(--color-error-deep) / <alpha-value>)',
