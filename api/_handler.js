@@ -571,8 +571,12 @@ function sendJson(res, statusCode, data) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'Content-Type, x-ado-org, x-ado-project, x-ado-pat'
+    'Content-Type, x-ado-org, x-ado-project, x-ado-pat, x-access-code'
   );
+  if (typeof res.json === 'function') {
+    res.status(statusCode).json(data);
+    return;
+  }
   res.end(JSON.stringify(data));
 }
 
@@ -697,10 +701,22 @@ export async function handleApiRequest(req, res) {
   }
 
   const parsedUrl = new URL(req.url, 'http://localhost');
-  const pathname = parsedUrl.pathname;
+  let pathname = parsedUrl.pathname;
 
-  // Normalize route name regardless of whether called via /api/xyz or /xyz
-  const route = pathname.replace(/^\/api/, '').replace(/\/$/, '') || '/';
+  // Normalize Vercel catch-all [...all].js where req.query.all contains segment array
+  if (pathname.includes('[...all]') && req.query?.all) {
+    const allSegments = Array.isArray(req.query.all)
+      ? req.query.all.join('/')
+      : req.query.all;
+    pathname = '/' + allSegments;
+  }
+
+  // Normalize route name regardless of whether called via /api/xyz, /xyz, or /xyz.js
+  const route =
+    pathname
+      .replace(/^\/api/, '')
+      .replace(/\.js$/, '')
+      .replace(/\/$/, '') || '/';
 
   function isAccessCodeEnabled() {
     const envFlag = String(
