@@ -9,7 +9,10 @@ import {
   CheckCircle2,
   Eye,
   RotateCcw,
+  User,
+  GitPullRequest,
 } from 'lucide-react';
+import AnimatedCounter from './AnimatedCounter.jsx';
 import {
   DONE_STATES,
   getStateCategory,
@@ -21,6 +24,7 @@ import {
   toDateKey,
   formatNumber,
   formatShortDate,
+  hasCardPr,
 } from '../utils/workItemHelpers.js';
 
 export { getWorkItemTypeMeta, normalizeWorkItemType };
@@ -79,17 +83,18 @@ export function DelayBadge({ item }) {
       </span>
     ) : (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-soft text-violet-deep text-caption-mono">
-        การ์ดทดสอบ (ไม่นับช้า)
+        การ์ดทดสอบ
       </span>
     );
   }
 
-  // Code Review cards show as "Review" instead of overdue
+  // Code Review cards show as "Review" or "Review (PR)" instead of overdue
   if (isCodeReviewState(item?.state) || item?.delayStatus === 'in-review') {
+    const cardHasPr = hasCardPr(item);
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep border border-warning/40 text-caption-mono font-medium shrink-0">
         <Eye className="w-3 h-3" />
-        Review
+        {cardHasPr ? 'Review (PR)' : 'Review'}
       </span>
     );
   }
@@ -151,8 +156,10 @@ export default function TeamScheduleView({
   customHolidaysMap = {},
   onToggleHolidayDate,
   onResetCustomHolidays,
+  onOpenConfigModal,
   onOpenMemberProfile,
   onSelectAssignee,
+  onSelectCard,
 }) {
   const [expandedMembers, setExpandedMembers] = useState(() => new Set());
   const [expandedPbiGroups, setExpandedPbiGroups] = useState(() => new Set());
@@ -161,8 +168,9 @@ export default function TeamScheduleView({
   const [showHolidayPicker, setShowHolidayPicker] = useState(false);
   const [scheduleMode, setScheduleMode] = useState('matrix'); // 'matrix' | 'cards'
   const [onlyDelayed, setOnlyDelayed] = useState(false);
+  const [onlyReview, setOnlyReview] = useState(false);
   const [selectedTypeCategories, setSelectedTypeCategories] = useState(
-    () => new Set(['task', 'bug'])
+    () => new Set(['ALL'])
   );
 
   const isAllTypeSelected = useMemo(
@@ -1040,6 +1048,9 @@ export default function TeamScheduleView({
         if (!isTypeMatch(it.type)) {
           return false;
         }
+        if (onlyReview) {
+          return isCodeReviewState(it.state) || it.delayStatus === 'in-review';
+        }
         if (onlyDelayed) {
           const cat = getWorkItemTypeMeta(it.type).category;
           if (cat === 'pbi' || cat === 'test') return false;
@@ -1074,7 +1085,7 @@ export default function TeamScheduleView({
           b.endKey || b.dueDayKey || '9999'
         );
       });
-  }, [allItemSpans, onlyDelayed, isTypeMatch]);
+  }, [allItemSpans, onlyDelayed, onlyReview, isTypeMatch]);
 
   // Nest Test Cards under ExecuteTest Task within a group
   const nestExecuteTestChildren = (children = []) => {
@@ -1450,18 +1461,18 @@ export default function TeamScheduleView({
           }`}
         >
           {isInSpan && (
-            <div className="w-full py-2 flex items-center">
+            <div className="relative w-full py-2 flex items-center min-h-[28px]">
               <div
-                className={`w-full ${
+                className={`absolute top-1/2 -translate-y-1/2 z-10 ${
                   variant === 'pbi' ? 'h-2.5' : 'h-2'
                 } ${barColor} ${
                   continuesLeft
-                    ? '-ml-[1px] rounded-l-none'
-                    : 'ml-1.5 rounded-l-full'
+                    ? '-left-[1px] rounded-l-none'
+                    : 'left-1.5 rounded-l-full'
                 } ${
                   continuesRight
-                    ? '-mr-[1px] rounded-r-none'
-                    : 'mr-1.5 rounded-r-full'
+                    ? '-right-[1px] rounded-r-none'
+                    : 'right-1.5 rounded-r-full'
                 } ${d.isTeamHoliday ? 'opacity-65' : ''}`}
               />
             </div>
@@ -1482,14 +1493,18 @@ export default function TeamScheduleView({
             </span>
             <button
               type="button"
-              onClick={() => setShowHolidayPicker((v) => !v)}
-              className="text-[11px] font-mono text-link hover:underline"
+              onClick={() => {
+                if (onOpenConfigModal) onOpenConfigModal();
+                else setShowHolidayPicker((v) => !v);
+              }}
+              className="text-[11px] font-mono text-link hover:underline inline-flex items-center gap-1"
             >
-              {showHolidayPicker ? 'ซ่อนวันหยุด' : 'ตั้งค่าวันหยุด'}
+              <Calendar className="w-3 h-3" />
+              <span>ตั้งค่าวันหยุด (ปฏิทิน)</span>
             </button>
           </div>
           <div className="text-display-md text-ink mt-1 font-mono">
-            {baseWorkingDays * 6}h/คน{' '}
+            <AnimatedCounter value={baseWorkingDays * 6} suffix="h/คน" />{' '}
             <span className="text-body-sm text-body font-mono">
               ({baseWorkingDays} วัน)
             </span>
@@ -1519,7 +1534,7 @@ export default function TeamScheduleView({
             WORKLOAD STATUS (ชม.ที่เหลือ)
           </div>
           <div className="text-display-md text-on-primary mt-1 font-mono">
-            {teamTotals.membersCanTakeMore} คน{' '}
+            <AnimatedCounter value={teamTotals.membersCanTakeMore} suffix=" คน" />{' '}
             <span className="text-body-sm text-cyan font-mono">
               รับงานเพิ่มได้
             </span>
@@ -1534,9 +1549,9 @@ export default function TeamScheduleView({
             REMAINING EFFORT VS REMAINING CAP
           </div>
           <div className="text-display-md text-ink mt-1 font-mono">
-            {formatNumber(teamTotals.remainingPlanned)}h{' '}
+            <AnimatedCounter value={teamTotals.remainingPlanned} decimals={1} suffix="h" />{' '}
             <span className="text-body-sm text-mute">
-              / {formatNumber(teamTotals.remainingCapacity)}h ที่เหลือ
+              / <AnimatedCounter value={teamTotals.remainingCapacity} decimals={1} suffix="h" /> ที่เหลือ
             </span>
           </div>
           <div className="text-caption text-body mt-1">
@@ -1549,40 +1564,58 @@ export default function TeamScheduleView({
         </div>
 
         {/* Code Review / Waiting for Review Card */}
-        <div className="bg-warning-soft/50 border border-warning/30 rounded-md p-4 sm:p-5 shadow-level-3">
+        <div
+          onClick={() => {
+            setOnlyReview((v) => !v);
+            setOnlyDelayed(false);
+            setScheduleMode('cards');
+          }}
+          className={`rounded-md p-4 sm:p-5 shadow-level-3 cursor-pointer transition-all ${
+            onlyReview
+              ? 'bg-warning-soft border-2 border-warning shadow-level-4'
+              : 'bg-warning-soft/50 border border-warning/30 hover:bg-warning-soft/70'
+          }`}
+        >
           <div className="text-caption-mono uppercase text-warning-deep flex items-center justify-between">
-            <span>REVIEW</span>
+            <span className="font-semibold">
+              REVIEW {onlyReview ? '★ กรองอยู่' : ''}
+            </span>
             <Eye className="w-4 h-4 shrink-0" />
           </div>
           <div className="text-display-md text-warning-deep mt-1 font-mono">
-            {teamTotals.reviewCount} ใบ
+            <AnimatedCounter value={teamTotals.reviewCount} suffix=" ใบ" />
           </div>
           <div className="text-caption text-body mt-1">
-            Dev ทำเสร็จแล้ว รอเปิด PR / รอตรวจรีวิว (ไม่นับว่าช้า)
+            Dev ทำเสร็จแล้ว รอเปิด PR / รอตรวจรีวิว (คลิกเพื่อกรอง)
           </div>
         </div>
 
         {/* Overdue Cards Highlight Card */}
         <div
           onClick={() => {
-            setOnlyDelayed(true);
+            setOnlyDelayed((v) => !v);
+            setOnlyReview(false);
             setScheduleMode('cards');
           }}
           className={`rounded-md p-4 sm:p-5 shadow-level-3 cursor-pointer transition-all ${
-            teamTotals.overdueCount > 0
-              ? 'bg-error-soft/50 border border-error/30'
-              : 'bg-canvas'
+            onlyDelayed
+              ? 'bg-error-soft border-2 border-error shadow-level-4'
+              : teamTotals.overdueCount > 0
+              ? 'bg-error-soft/50 border border-error/30 hover:bg-error-soft/70'
+              : 'bg-canvas hover:bg-canvas-soft'
           }`}
         >
           <div className="text-caption-mono uppercase text-error-deep flex items-center justify-between">
-            <span>OVERDUE (การ์ดล่าช้า)</span>
+            <span className="font-semibold">
+              OVERDUE (การ์ดล่าช้า) {onlyDelayed ? '★ กรองอยู่' : ''}
+            </span>
             <AlertTriangle className="w-4 h-4" />
           </div>
           <div className="text-display-md text-error-deep mt-1 font-mono">
-            {teamTotals.overdueCount} ใบ
+            <AnimatedCounter value={teamTotals.overdueCount} suffix=" ใบ" />
           </div>
           <div className="text-caption text-body mt-1">
-            เสร็จช้ากว่ากำหนด {teamTotals.completedLateCount} ใบ (ไม่นับการ์ด Test)
+            เสร็จช้ากว่ากำหนด {teamTotals.completedLateCount} ใบ (คลิกเพื่อกรอง)
           </div>
         </div>
       </div>
@@ -1741,7 +1774,10 @@ export default function TeamScheduleView({
                   </button>
 
                   <button
-                    onClick={() => setOnlyDelayed((v) => !v)}
+                    onClick={() => {
+                      setOnlyDelayed((v) => !v);
+                      setOnlyReview(false);
+                    }}
                     className={`h-8 px-3 rounded-sm border text-caption-mono transition-colors ${
                       onlyDelayed
                         ? 'bg-error-soft text-error-deep border-error/40 font-medium'
@@ -1751,6 +1787,22 @@ export default function TeamScheduleView({
                     {onlyDelayed
                       ? '★ แสดงเฉพาะการ์ดที่ล่าช้า'
                       : 'กรองเฉพาะการ์ดที่ล่าช้า'}
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setOnlyReview((v) => !v);
+                      setOnlyDelayed(false);
+                    }}
+                    className={`h-8 px-3 rounded-sm border text-caption-mono transition-colors ${
+                      onlyReview
+                        ? 'bg-warning-soft text-warning-deep border-warning/40 font-medium'
+                        : 'bg-canvas-soft text-ink border-hairline'
+                    }`}
+                  >
+                    {onlyReview
+                      ? '★ แสดงเฉพาะการ์ดรอ Review'
+                      : 'กรองเฉพาะการ์ดรอ Review'}
                   </button>
                 </>
               )}
@@ -1809,7 +1861,7 @@ export default function TeamScheduleView({
                         active ? 'bg-white/20 text-white' : 'bg-canvas text-ink'
                       }`}
                     >
-                      {btn.count}
+                      <AnimatedCounter value={btn.count} />
                     </span>
                   </button>
                 );
@@ -1957,9 +2009,10 @@ export default function TeamScheduleView({
                                         onSelectAssignee(member.name);
                                       }
                                     }}
-                                    className="px-1.5 py-0.5 rounded-xs bg-canvas-soft hover:bg-primary hover:text-on-primary border border-hairline text-[10px] font-mono text-link shrink-0 transition-colors"
+                                    title={`ดูโปรไฟล์และภาระงานของ ${member.name}`}
+                                    className="p-1 rounded-xs bg-canvas-soft hover:bg-primary hover:text-on-primary border border-hairline text-ink shrink-0 transition-colors inline-flex items-center justify-center"
                                   >
-                                    โปรไฟล์
+                                    <User className="w-3.5 h-3.5" />
                                   </button>
                                 )}
                               </div>
@@ -2066,7 +2119,7 @@ export default function TeamScheduleView({
                         </td>
 
                         {/* Day-by-Day Summary Cells */}
-                        {visibleDays.map((d) => {
+                        {visibleDays.map((d, dIdx) => {
                           const cell = member.dayCells[d.key];
                           if (!cell)
                             return (
@@ -2147,12 +2200,16 @@ export default function TeamScheduleView({
                             (i) =>
                               getDetailedStateCategory(i.state) === 'in-progress'
                           );
-                          const continuesLeft = visibleScheduledItems.some(
-                            (si) => si.clampedStartKey && si.clampedStartKey < d.key
-                          );
-                          const continuesRight = visibleScheduledItems.some(
-                            (si) => si.clampedEndKey && si.clampedEndKey > d.key
-                          );
+                          const continuesLeft =
+                            dIdx > 0 &&
+                            visibleScheduledItems.some(
+                              (si) => si.clampedStartKey && si.clampedStartKey < d.key
+                            );
+                          const continuesRight =
+                            dIdx < visibleDays.length - 1 &&
+                            visibleScheduledItems.some(
+                              (si) => si.clampedEndKey && si.clampedEndKey > d.key
+                            );
 
                           let bottomStripColor = 'bg-hairline-strong';
                           if (hasOverdue) bottomStripColor = 'bg-error';
@@ -2224,10 +2281,10 @@ export default function TeamScheduleView({
                                     </div>
                                   </div>
                                   <div
-                                    className={`absolute bottom-0.5 h-1 ${
-                                      continuesLeft ? 'left-0 rounded-l-none' : 'left-1 rounded-l-full'
+                                    className={`absolute bottom-0.5 h-1 z-10 ${
+                                      continuesLeft ? '-left-[1px] rounded-l-none' : 'left-1 rounded-l-full'
                                     } ${
-                                      continuesRight ? 'right-0 rounded-r-none' : 'right-1 rounded-r-full'
+                                      continuesRight ? '-right-[1px] rounded-r-none' : 'right-1 rounded-r-full'
                                     } ${bottomStripColor}`}
                                   />
                                 </>
@@ -2260,12 +2317,20 @@ export default function TeamScheduleView({
                                         href={pbiItem.webUrl}
                                         target="_blank"
                                         rel="noreferrer"
+                                        onClick={(e) => {
+                                          if (onSelectCard) {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            onSelectCard(pbiItem);
+                                          }
+                                        }}
                                         className="font-mono text-ink font-semibold hover:text-link hover:underline shrink-0"
                                       >
                                         #{pbiItem.id}
                                       </a>
                                       <span
-                                        className="text-ink font-medium truncate"
+                                        onClick={() => onSelectCard?.(pbiItem)}
+                                        className="text-ink font-medium truncate cursor-pointer hover:text-link"
                                         title={pbiItem.title}
                                       >
                                         {pbiItem.title}
@@ -2327,12 +2392,20 @@ export default function TeamScheduleView({
                                             href={task.webUrl}
                                             target="_blank"
                                             rel="noreferrer"
+                                            onClick={(e) => {
+                                              if (onSelectCard) {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                onSelectCard(task);
+                                              }
+                                            }}
                                             className="font-mono text-link hover:underline shrink-0"
                                           >
                                             #{task.id}
                                           </a>
                                           <span
-                                            className="text-ink truncate font-medium"
+                                            onClick={() => onSelectCard?.(task)}
+                                            className="text-ink truncate font-medium cursor-pointer hover:text-link"
                                             title={task.title}
                                           >
                                             {task.title}
@@ -2382,12 +2455,20 @@ export default function TeamScheduleView({
                                                 href={tc.webUrl}
                                                 target="_blank"
                                                 rel="noreferrer"
+                                                onClick={(e) => {
+                                                  if (onSelectCard) {
+                                                    e.preventDefault();
+                                                    e.stopPropagation();
+                                                    onSelectCard(tc);
+                                                  }
+                                                }}
                                                 className="font-mono text-link hover:underline shrink-0"
                                               >
                                                 #{tc.id}
                                               </a>
                                               <span
-                                                className="text-ink truncate"
+                                                onClick={() => onSelectCard?.(tc)}
+                                                className="text-ink truncate cursor-pointer hover:text-link"
                                                 title={tc.title}
                                               >
                                                 {tc.title}
@@ -2497,7 +2578,13 @@ export default function TeamScheduleView({
                                     href={pbi.webUrl}
                                     target="_blank"
                                     rel="noreferrer"
-                                    onClick={(e) => e.stopPropagation()}
+                                    onClick={(e) => {
+                                      if (onSelectCard) {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        onSelectCard(pbi);
+                                      }
+                                    }}
                                     className="font-mono text-caption text-ink font-semibold hover:text-link hover:underline shrink-0 inline-flex items-center gap-1"
                                   >
                                     #{pbi.id}
@@ -2506,7 +2593,8 @@ export default function TeamScheduleView({
                                 )}
                               </div>
                               <div
-                                className="text-body-sm-strong text-ink truncate mt-0.5"
+                                onClick={() => onSelectCard?.(pbi)}
+                                className="text-body-sm-strong text-ink truncate mt-0.5 cursor-pointer hover:text-link"
                                 title={pbi.title}
                               >
                                 {pbi.title}
@@ -2587,12 +2675,20 @@ export default function TeamScheduleView({
                                       href={item.webUrl}
                                       target="_blank"
                                       rel="noreferrer"
+                                      onClick={(e) => {
+                                        if (onSelectCard) {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          onSelectCard(item);
+                                        }
+                                      }}
                                       className="font-mono text-caption text-link hover:underline shrink-0"
                                     >
                                       #{item.id}
                                     </a>
                                     <span
-                                      className="text-ink font-medium truncate text-caption"
+                                      onClick={() => onSelectCard?.(item)}
+                                      className="text-ink font-medium truncate text-caption cursor-pointer hover:text-link"
                                       title={item.title}
                                     >
                                       {item.title}

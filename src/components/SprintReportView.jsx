@@ -17,6 +17,7 @@ import {
   LineChart,
 } from 'lucide-react';
 import { WorkItemTypeBadge } from './TeamScheduleView.jsx';
+import AnimatedCounter from './AnimatedCounter.jsx';
 import { copyTextToClipboard } from '../utils/auth.js';
 
 const DONE_STATES = new Set(['Done', 'Closed', 'Resolved', 'Completed']);
@@ -274,6 +275,553 @@ function buildSprintBurndown(
     latestActualHours: latestPoint?.actualRemainingHours ?? totalHours,
     latestActualCards: latestPoint?.actualRemainingCards ?? totalCards,
   };
+}
+
+// Helper geometry computation for SVG Burndown Chart
+function computeBurndownGeometry(burndownData, compareBurndown, metric) {
+  const days = burndownData.days;
+  const isHours = metric === 'hours';
+  const primaryTotal = isHours
+    ? burndownData.totalHours
+    : burndownData.totalCards;
+  const compareTotal =
+    compareBurndown && compareBurndown.days.length > 0
+      ? isHours
+        ? compareBurndown.totalHours
+        : compareBurndown.totalCards
+      : 0;
+  const maxVal = Math.max(1, primaryTotal, compareTotal);
+
+  const width = 920;
+  const height = 300;
+  const padLeft = 54;
+  const padRight = 28;
+  const padTop = 24;
+  const padBottom = 46;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+
+  const count = days.length;
+  const getX = (idx) => {
+    if (count <= 1) return padLeft + plotW / 2;
+    return padLeft + ((idx + 1) / count) * plotW;
+  };
+  const startX = padLeft;
+  const getY = (val) => padTop + plotH - (Math.max(0, val) / maxVal) * plotH;
+
+  const actualPoints = [
+    { x: startX, y: getY(primaryTotal), val: primaryTotal },
+    ...days
+      .map((d, i) => {
+        const val = isHours ? d.actualRemainingHours : d.actualRemainingCards;
+        if (val === null) return null;
+        return { x: getX(i), y: getY(val), val, day: d, index: i };
+      })
+      .filter(Boolean),
+  ];
+
+  const actualPath = actualPoints
+    .map(
+      (p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`
+    )
+    .join(' ');
+
+  const lastActual = actualPoints[actualPoints.length - 1] || {
+    x: startX,
+    y: getY(primaryTotal),
+  };
+  const actualAreaPath =
+    actualPoints.length > 1
+      ? `${actualPath} L ${lastActual.x.toFixed(1)} ${(padTop + plotH).toFixed(1)} L ${startX.toFixed(1)} ${(padTop + plotH).toFixed(1)} Z`
+      : '';
+
+  let comparePoints = [];
+  let comparePath = '';
+  if (compareBurndown && compareBurndown.days.length > 0) {
+    const compDays = compareBurndown.days;
+    comparePoints = [
+      { x: startX, y: getY(compareTotal), val: compareTotal },
+      ...days
+        .map((d, i) => {
+          const compIdx = Math.min(
+            compDays.length - 1,
+            Math.round(
+              (i / Math.max(1, days.length - 1)) * (compDays.length - 1)
+            )
+          );
+          const compDay = compDays[compIdx];
+          if (!compDay) return null;
+          const val = isHours
+            ? compDay.actualRemainingHours
+            : compDay.actualRemainingCards;
+          if (val === null) return null;
+          return { x: getX(i), y: getY(val), val, day: compDay, index: i };
+        })
+        .filter(Boolean),
+    ];
+
+    comparePath = comparePoints
+      .map(
+        (p, i) =>
+          `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`
+      )
+      .join(' ');
+  }
+
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+    const val = Number((maxVal * ratio).toFixed(1));
+    return {
+      val,
+      y: getY(val),
+    };
+  });
+
+  return {
+    width,
+    height,
+    padLeft,
+    padRight,
+    padTop,
+    padBottom,
+    plotW,
+    plotH,
+    maxVal,
+    getX,
+    getY,
+    actualPoints,
+    actualPath,
+    actualAreaPath,
+    comparePoints,
+    comparePath,
+    yTicks,
+  };
+}
+
+function BurndownSvgChartBlock({
+  burndownData,
+  compareBurndown,
+  metric = 'hours',
+  currentIterationObj,
+  compareIterationObj,
+  idSuffix = '',
+  interactive = true,
+}) {
+  const [hoveredDayIndex, setHoveredDayIndex] = useState(null);
+  const isHours = metric === 'hours';
+  const unitLabel = isHours ? 'ชม.' : 'ใบ';
+  const totalScopeVal = isHours
+    ? burndownData.totalHours
+    : burndownData.totalCards;
+  const latestActualVal = isHours
+    ? burndownData.latestActualHours
+    : burndownData.latestActualCards;
+  const compareTotalScopeVal = compareBurndown
+    ? isHours
+      ? compareBurndown.totalHours
+      : compareBurndown.totalCards
+    : 0;
+  const compareLatestVal = compareBurndown
+    ? isHours
+      ? compareBurndown.latestActualHours
+      : compareBurndown.latestActualCards
+    : 0;
+  const compareDiff =
+    compareBurndown && latestActualVal !== null && compareLatestVal !== null
+      ? Number((latestActualVal - compareLatestVal).toFixed(1))
+      : null;
+
+  const chartGeom = useMemo(
+    () => computeBurndownGeometry(burndownData, compareBurndown, metric),
+    [burndownData, compareBurndown, metric]
+  );
+
+  const gradId = `burndownActualGrad-${idSuffix || metric}`;
+
+  return (
+    <div>
+      {/* Burndown Top Summary Strip */}
+      <div className="px-4 py-3 bg-canvas-soft border-b border-hairline flex flex-wrap items-center justify-between gap-4 text-caption">
+        <div className="flex flex-wrap items-center gap-4">
+          <div>
+            <span className="text-mute">
+              งานตั้งต้น ({currentIterationObj?.name || 'ปัจจุบัน'}):{' '}
+            </span>
+            <strong className="font-mono text-ink">
+              {formatNumber(totalScopeVal)} {unitLabel}
+            </strong>
+          </div>
+          <span className="text-hairline-strong">•</span>
+          <div>
+            <span className="text-mute">คงเหลือจริง: </span>
+            <strong className="font-mono text-link-deep">
+              {formatNumber(latestActualVal)} {unitLabel}
+            </strong>
+          </div>
+          {compareIterationObj && (
+            <>
+              <span className="text-hairline-strong">•</span>
+              <div>
+                <span className="text-mute">
+                  เทียบกับ {compareIterationObj.name}:{' '}
+                </span>
+                <strong className="font-mono text-violet">
+                  คงเหลือ {formatNumber(compareLatestVal)} {unitLabel}
+                </strong>
+                <span className="text-mute text-xs ml-1 font-mono">
+                  (จากทั้งหมด {formatNumber(compareTotalScopeVal)} {unitLabel})
+                </span>
+              </div>
+              {compareDiff !== null && (
+                <>
+                  <span className="text-hairline-strong">•</span>
+                  <div>
+                    {compareDiff <= 0 ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-link-bg-soft text-link-deep font-mono font-medium">
+                        ✓ งานเหลือน้อยกว่า Sprint เทียบ (
+                        {formatNumber(Math.abs(compareDiff))} {unitLabel})
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep font-mono font-medium">
+                        งานเหลือมากกว่า +{formatNumber(compareDiff)} {unitLabel}
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Legend */}
+        <div className="flex items-center gap-4 font-mono text-[11px]">
+          <span className="inline-flex items-center gap-1.5 text-ink">
+            <span className="w-3 h-0.5 bg-link inline-block rounded-full" />
+            <span>{currentIterationObj?.name || 'Sprint ปัจจุบัน'}</span>
+          </span>
+          {compareIterationObj ? (
+            <span className="inline-flex items-center gap-1.5 text-ink">
+              <span className="w-3 h-0.5 border-t-2 border-dashed border-violet inline-block" />
+              <span className="text-violet">
+                เทียบกับ {compareIterationObj.name}
+              </span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-mute">
+              <span className="w-3 h-0.5 border-t-2 border-dashed border-mute inline-block" />
+              <span>(ยังไม่ได้เลือก Sprint เทียบ)</span>
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1.5 text-body">
+            <span className="w-2.5 h-2.5 rounded-xs bg-link/25 border border-link/50 inline-block" />
+            <span>งานที่เสร็จในวันนั้น</span>
+          </span>
+        </div>
+      </div>
+
+      {/* SVG CHART */}
+      <div className="p-4 sm:p-6">
+        <div className="relative overflow-x-auto">
+          <svg
+            viewBox={`0 0 ${chartGeom.width} ${chartGeom.height}`}
+            className="w-full min-w-[680px] h-auto select-none"
+          >
+            <defs>
+              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#0070f3" stopOpacity="0.20" />
+                <stop offset="100%" stopColor="#0070f3" stopOpacity="0.01" />
+              </linearGradient>
+            </defs>
+
+            {/* Horizontal Grid Lines & Y-Axis Labels */}
+            {chartGeom.yTicks.map((t, idx) => (
+              <g key={idx}>
+                <line
+                  x1={chartGeom.padLeft}
+                  y1={t.y}
+                  x2={chartGeom.width - chartGeom.padRight}
+                  y2={t.y}
+                  stroke="currentColor"
+                  className="text-hairline"
+                  strokeDasharray={idx === 0 ? undefined : '3 3'}
+                />
+                <text
+                  x={chartGeom.padLeft - 8}
+                  y={t.y + 4}
+                  textAnchor="end"
+                  className="fill-mute font-mono text-[10px]"
+                >
+                  {formatNumber(t.val)}
+                </text>
+              </g>
+            ))}
+
+            {/* Weekend / Holiday Vertical Shading & Daily Bars */}
+            {burndownData.days.map((d, i) => {
+              const x = chartGeom.getX(i);
+              const colW =
+                chartGeom.plotW / Math.max(1, burndownData.days.length);
+              const doneVal = isHours
+                ? d.completedTodayHours
+                : d.completedTodayCards;
+              const barH =
+                chartGeom.maxVal > 0
+                  ? (doneVal / chartGeom.maxVal) * chartGeom.plotH
+                  : 0;
+              const barY = chartGeom.padTop + chartGeom.plotH - barH;
+              const isHovered = interactive && hoveredDayIndex === i;
+
+              return (
+                <g
+                  key={d.key}
+                  onMouseEnter={() => interactive && setHoveredDayIndex(i)}
+                  onMouseLeave={() => interactive && setHoveredDayIndex(null)}
+                  onClick={() =>
+                    interactive &&
+                    setHoveredDayIndex(hoveredDayIndex === i ? null : i)
+                  }
+                  className={interactive ? 'cursor-pointer' : ''}
+                >
+                  {(d.isWeekend || d.isHoliday) && (
+                    <rect
+                      x={x - colW / 2}
+                      y={chartGeom.padTop}
+                      width={colW}
+                      height={chartGeom.plotH}
+                      fill={
+                        d.isHoliday
+                          ? 'rgba(238, 0, 0, 0.12)'
+                          : 'rgba(128, 128, 128, 0.08)'
+                      }
+                    />
+                  )}
+
+                  {isHovered && (
+                    <rect
+                      x={x - colW / 2}
+                      y={chartGeom.padTop}
+                      width={colW}
+                      height={chartGeom.plotH}
+                      fill="#0070f3"
+                      opacity="0.06"
+                    />
+                  )}
+
+                  {d.isToday && (
+                    <line
+                      x1={x}
+                      y1={chartGeom.padTop}
+                      x2={x}
+                      y2={chartGeom.padTop + chartGeom.plotH}
+                      stroke="#0070f3"
+                      strokeWidth="1.5"
+                      strokeDasharray="2 2"
+                    />
+                  )}
+
+                  {doneVal > 0 && (
+                    <rect
+                      x={x - Math.min(12, colW * 0.35)}
+                      y={barY}
+                      width={Math.min(24, colW * 0.7)}
+                      height={Math.max(3, barH)}
+                      rx="2"
+                      fill="#0070f3"
+                      opacity="0.28"
+                    />
+                  )}
+
+                  {(() => {
+                    const step =
+                      colW >= 26 ? 1 : Math.ceil(26 / Math.max(1, colW));
+                    return step === 1 || i % step === 0 || d.isToday;
+                  })() && (
+                    <text
+                      x={x}
+                      y={chartGeom.height - 20}
+                      textAnchor="middle"
+                      className={`font-mono text-[10px] ${
+                        d.isToday
+                          ? 'fill-link font-bold'
+                          : d.isHoliday
+                          ? 'fill-error'
+                          : d.isWeekend
+                          ? 'fill-mute'
+                          : 'fill-body'
+                      }`}
+                    >
+                      {colW >= 44 ? d.label : d.shortLabel}
+                    </text>
+                  )}
+                  {colW >= 30 && (
+                    <text
+                      x={x}
+                      y={chartGeom.height - 7}
+                      textAnchor="middle"
+                      className="fill-mute font-mono text-[9px]"
+                    >
+                      {d.isToday
+                        ? 'วันนี้'
+                        : d.isHoliday
+                        ? 'หยุด'
+                        : d.weekdayShort}
+                    </text>
+                  )}
+
+                  {interactive && (
+                    <rect
+                      x={x - colW / 2}
+                      y={chartGeom.padTop}
+                      width={colW}
+                      height={chartGeom.plotH + 35}
+                      fill="transparent"
+                    />
+                  )}
+                </g>
+              );
+            })}
+
+            {chartGeom.actualAreaPath && (
+              <path d={chartGeom.actualAreaPath} fill={`url(#${gradId})`} />
+            )}
+
+            {chartGeom.comparePath && (
+              <path
+                d={chartGeom.comparePath}
+                fill="none"
+                stroke="#7928ca"
+                strokeWidth="2.5"
+                strokeDasharray="6 4"
+              />
+            )}
+
+            <path
+              d={chartGeom.actualPath}
+              fill="none"
+              stroke="#0070f3"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+
+            {chartGeom.comparePoints.map((pt, idx) => (
+              <circle
+                key={`cmp-${idx}`}
+                cx={pt.x}
+                cy={pt.y}
+                r={
+                  pt.index !== undefined && hoveredDayIndex === pt.index
+                    ? 5
+                    : 3
+                }
+                fill="currentColor"
+                stroke="#7928ca"
+                strokeWidth="2"
+                className="text-canvas pointer-events-none"
+              />
+            ))}
+
+            {chartGeom.actualPoints.map((pt, idx) => (
+              <circle
+                key={`act-${idx}`}
+                cx={pt.x}
+                cy={pt.y}
+                r={
+                  pt.index !== undefined && hoveredDayIndex === pt.index
+                    ? 5.5
+                    : 3.5
+                }
+                fill="currentColor"
+                stroke="#0070f3"
+                strokeWidth="2.5"
+                className="text-canvas pointer-events-none"
+              />
+            ))}
+          </svg>
+        </div>
+
+        {/* Hovered Day Detail Strip below chart */}
+        {interactive &&
+          hoveredDayIndex !== null &&
+          burndownData.days[hoveredDayIndex] && (
+            <div className="mt-3 p-3 rounded-sm bg-canvas-soft border border-hairline flex flex-wrap items-center justify-between gap-3 text-caption">
+              {(() => {
+                const hd = burndownData.days[hoveredDayIndex];
+                const actualVal = isHours
+                  ? hd.actualRemainingHours
+                  : hd.actualRemainingCards;
+                const doneTodayVal = isHours
+                  ? hd.completedTodayHours
+                  : hd.completedTodayCards;
+                let compVal = null;
+                if (compareBurndown && compareBurndown.days.length > 0) {
+                  const compIdx = Math.min(
+                    compareBurndown.days.length - 1,
+                    Math.round(
+                      (hoveredDayIndex /
+                        Math.max(1, burndownData.days.length - 1)) *
+                        (compareBurndown.days.length - 1)
+                    )
+                  );
+                  const compDay = compareBurndown.days[compIdx];
+                  if (compDay) {
+                    compVal = isHours
+                      ? compDay.actualRemainingHours
+                      : compDay.actualRemainingCards;
+                  }
+                }
+
+                return (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-semibold text-ink">
+                        {hd.weekdayShort} {hd.label} ({hd.key})
+                      </span>
+                      {hd.isHoliday && (
+                        <span className="px-2 py-0.5 rounded-full bg-error-soft text-error-deep font-mono text-[10px]">
+                          วันหยุด: {hd.holidayName}
+                        </span>
+                      )}
+                      {hd.isWeekend && (
+                        <span className="px-2 py-0.5 rounded-full bg-canvas-soft-2 text-mute font-mono text-[10px]">
+                          วันหยุดสุดสัปดาห์
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-4 font-mono">
+                      <span>
+                        {currentIterationObj?.name || 'Sprint ปัจจุบัน'}:{' '}
+                        <strong className="text-link-deep">
+                          {actualVal !== null
+                            ? `${formatNumber(actualVal)} ${unitLabel}`
+                            : 'ยังไม่ถึงวันนี้'}
+                        </strong>
+                      </span>
+                      {compareIterationObj && (
+                        <span>
+                          เทียบกับ {compareIterationObj.name}:{' '}
+                          <strong className="text-violet">
+                            {compVal !== null
+                              ? `${formatNumber(compVal)} ${unitLabel}`
+                              : '—'}
+                          </strong>
+                        </span>
+                      )}
+                      <span>
+                        เสร็จในวันนี้:{' '}
+                        <strong className="text-ink">
+                          {formatNumber(doneTodayVal)} {unitLabel} (
+                          {hd.completedItemsToday.length} ใบ)
+                        </strong>
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          )}
+      </div>
+    </div>
+  );
 }
 
 export default function SprintReportView({
@@ -657,7 +1205,7 @@ export default function SprintReportView({
               <div className="text-caption text-body">อัตราความสำเร็จของการ์ด</div>
               <div className="flex items-baseline gap-2 mt-1">
                 <span className="text-display-md text-link">
-                  {analytics.completionRate}%
+                  <AnimatedCounter value={analytics.completionRate} suffix="%" />
                 </span>
                 <span className="text-body-sm text-ink font-medium">
                   ({analytics.doneCount}/{analytics.total} ใบ)
@@ -677,21 +1225,21 @@ export default function SprintReportView({
                 <div>
                   <span className="text-mute text-caption block">เสร็จสิ้น</span>
                   <strong className="text-link-deep font-mono text-body-md-strong">
-                    {analytics.doneCount}
+                    <AnimatedCounter value={analytics.doneCount} />
                   </strong>
                 </div>
                 <div className="h-6 w-px bg-hairline" />
                 <div>
                   <span className="text-mute text-caption block">กำลังทำ</span>
                   <strong className="text-warning-deep font-mono text-body-md-strong">
-                    {analytics.activeCount}
+                    <AnimatedCounter value={analytics.activeCount} />
                   </strong>
                 </div>
                 <div className="h-6 w-px bg-hairline" />
                 <div>
                   <span className="text-mute text-caption block">รอดำเนินการ</span>
                   <strong className="text-ink font-mono text-body-md-strong">
-                    {analytics.todoCount}
+                    <AnimatedCounter value={analytics.todoCount} />
                   </strong>
                 </div>
               </div>
@@ -703,7 +1251,7 @@ export default function SprintReportView({
               </div>
               <div className="flex items-baseline gap-2 mt-1">
                 <span className="text-display-md text-ink font-mono">
-                  {formatNumber(analytics.actualEffort)}
+                  <AnimatedCounter value={analytics.actualEffort} decimals={1} />
                 </span>
                 <span className="text-body-sm text-body">
                   / แผน {formatNumber(analytics.plannedEffort)} ชม.
@@ -719,14 +1267,14 @@ export default function SprintReportView({
               <div className="flex items-baseline gap-3 mt-1">
                 <div>
                   <span className="text-display-md text-ink font-mono">
-                    {completedPbis.length}/{pbis.length}
+                    <AnimatedCounter value={completedPbis.length} />/{pbis.length}
                   </span>
                   <span className="text-caption text-body ml-1">PBIs</span>
                 </div>
                 {bugs.length > 0 && (
                   <div>
                     <span className="text-display-sm text-error-deep font-mono">
-                      {completedBugs.length}/{bugs.length}
+                      <AnimatedCounter value={completedBugs.length} />/{bugs.length}
                     </span>
                     <span className="text-caption text-body ml-1">Bugs</span>
                   </div>
@@ -803,7 +1351,7 @@ export default function SprintReportView({
             </div>
           </div>
 
-          <div className="border border-hairline rounded-md bg-canvas overflow-hidden">
+          <div className="border border-hairline rounded-md bg-canvas overflow-hidden print:hidden">
             {/* Burndown Top Summary Strip */}
             <div className="px-4 py-3 bg-canvas-soft border-b border-hairline flex flex-wrap items-center justify-between gap-4 text-caption">
               <div className="flex flex-wrap items-center gap-4">
@@ -1410,6 +1958,41 @@ export default function SprintReportView({
               </div>
             )}
           </div>
+
+          {/* Print/PDF Mode: Render BOTH Hours and Cards Burndown Charts */}
+          <div className="hidden print:block space-y-6">
+            <div className="border border-hairline rounded-md bg-canvas overflow-hidden print:break-inside-avoid">
+              <div className="px-4 py-2.5 bg-canvas-soft border-b border-hairline font-semibold text-ink text-body-sm flex items-center justify-between">
+                <span>2.1 กราฟ Sprint Burndown: ชั่วโมงงาน (Effort Hours)</span>
+                <span className="text-caption-mono text-mute">{currentIterationObj?.name}</span>
+              </div>
+              <BurndownSvgChartBlock
+                burndownData={burndownData}
+                compareBurndown={compareBurndown}
+                metric="hours"
+                currentIterationObj={currentIterationObj}
+                compareIterationObj={compareIterationObj}
+                idSuffix="print-hours"
+                interactive={false}
+              />
+            </div>
+
+            <div className="border border-hairline rounded-md bg-canvas overflow-hidden print:break-inside-avoid">
+              <div className="px-4 py-2.5 bg-canvas-soft border-b border-hairline font-semibold text-ink text-body-sm flex items-center justify-between">
+                <span>2.2 กราฟ Sprint Burndown: จำนวนการ์ด (Cards)</span>
+                <span className="text-caption-mono text-mute">{currentIterationObj?.name}</span>
+              </div>
+              <BurndownSvgChartBlock
+                burndownData={burndownData}
+                compareBurndown={compareBurndown}
+                metric="cards"
+                currentIterationObj={currentIterationObj}
+                compareIterationObj={compareIterationObj}
+                idSuffix="print-cards"
+                interactive={false}
+              />
+            </div>
+          </div>
         </div>
 
         {/* 3. Breakdown by Work Item Type */}
@@ -1473,7 +2056,7 @@ export default function SprintReportView({
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Completed PBIs Box */}
-            <div className="border border-hairline rounded-md overflow-hidden">
+            <div className="border border-hairline rounded-md overflow-hidden print:break-inside-auto">
               <div className="px-4 py-3 bg-link-bg-soft/40 border-b border-hairline flex items-center justify-between">
                 <div className="flex items-center gap-2 text-body-sm-strong text-link-deep">
                   <CheckCircle2 className="w-4 h-4" />
@@ -1483,7 +2066,7 @@ export default function SprintReportView({
                   {completedPbis.length} รายการ
                 </span>
               </div>
-              <div className="divide-y divide-hairline max-h-96 overflow-y-auto">
+              <div className="divide-y divide-hairline max-h-96 overflow-y-auto print:max-h-none print:overflow-visible">
                 {completedPbis.length === 0 ? (
                   <div className="p-6 text-center text-body-sm text-mute">
                     ยังไม่มี PBI ที่ปิดสถานะ Done ใน Sprint นี้
@@ -1492,7 +2075,7 @@ export default function SprintReportView({
                   completedPbis.map((p) => (
                     <div
                       key={p.id}
-                      className="p-3.5 hover:bg-canvas-soft flex items-start justify-between gap-3 text-body-sm"
+                      className="p-3.5 hover:bg-canvas-soft flex items-start justify-between gap-3 text-body-sm print:break-inside-avoid print:page-break-inside-avoid"
                     >
                       <div className="flex items-start gap-2.5 min-w-0">
                         <span className="text-link font-bold mt-0.5">✓</span>
@@ -1525,7 +2108,7 @@ export default function SprintReportView({
             </div>
 
             {/* Pending / Carry-over PBIs Box */}
-            <div className="border border-hairline rounded-md overflow-hidden">
+            <div className="border border-hairline rounded-md overflow-hidden print:break-inside-auto">
               <div className="px-4 py-3 bg-warning-soft/50 border-b border-hairline flex items-center justify-between">
                 <div className="flex items-center gap-2 text-body-sm-strong text-warning-deep">
                   <Clock className="w-4 h-4" />
@@ -1535,7 +2118,7 @@ export default function SprintReportView({
                   {pendingPbis.length} รายการ
                 </span>
               </div>
-              <div className="divide-y divide-hairline max-h-96 overflow-y-auto">
+              <div className="divide-y divide-hairline max-h-96 overflow-y-auto print:max-h-none print:overflow-visible">
                 {pendingPbis.length === 0 ? (
                   <div className="p-6 text-center text-body-sm text-link-deep font-medium">
                     🎉 PBI ทั้งหมดใน Sprint นี้ดำเนินการเสร็จสิ้นครบ 100% แล้ว!
@@ -1544,7 +2127,7 @@ export default function SprintReportView({
                   pendingPbis.map((p) => (
                     <div
                       key={p.id}
-                      className="p-3.5 hover:bg-canvas-soft flex items-start justify-between gap-3 text-body-sm"
+                      className="p-3.5 hover:bg-canvas-soft flex items-start justify-between gap-3 text-body-sm print:break-inside-avoid print:page-break-inside-avoid"
                     >
                       <div className="min-w-0">
                         <a

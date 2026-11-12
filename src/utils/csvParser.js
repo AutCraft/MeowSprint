@@ -4,6 +4,7 @@ import {
   getWorkItemTypeMeta,
   toDateKey,
   diffDaysBetweenKeys,
+  stripHtml,
 } from './workItemHelpers.js';
 
 // Parse RFC4180 CSV text into rows of string arrays
@@ -126,6 +127,22 @@ export function parseUploadedCsvData(csvText, fileName = 'Uploaded Sprint CSV') 
   const colIter = findColIdx(['iterationpath', 'iteration', 'sprint']);
   const colTags = findColIdx(['tags', 'tag']);
   const colUrl = findColIdx(['url', 'weburl', 'link']);
+  const colDesc = findColIdx([
+    'description',
+    'desc',
+    'details',
+    'detail',
+    'reprosteps',
+  ]);
+  const colAcceptance = findColIdx([
+    'acceptancecriteria',
+    'acceptance',
+    'criteria',
+    'ac',
+  ]);
+  const colPriority = findColIdx(['priority', 'prio']);
+  const colSeverity = findColIdx(['severity', 'sev']);
+  const colActivity = findColIdx(['activity']);
 
   // Also check if Azure DevOps hierarchical title columns exist (Title 1, Title 2, Title 3)
   const titleLevelCols = [];
@@ -253,21 +270,31 @@ export function parseUploadedCsvData(csvText, fileName = 'Uploaded Sprint CSV') 
           .filter(Boolean)
       : [];
 
+    const hasPr =
+      tags.some((t) => /^pr\b|pull\s*request|pr#\d+/i.test(t)) ||
+      /review\s*\(\s*pr\s*\)/i.test(state);
+
     const webUrl = getVal(colUrl) || '#';
 
     items.push({
       id,
       title: title || `Card #${id}`,
+      description: stripHtml(getVal(colDesc)),
+      acceptanceCriteria: stripHtml(getVal(colAcceptance)),
       type,
       rawType,
       state,
+      hasPr,
+      prCount: hasPr ? 1 : 0,
       reason: '',
       boardColumn: state,
       areaPath,
       teamName,
       iterationPath,
       parentId,
-      priority: null,
+      priority: getVal(colPriority) || null,
+      severity: getVal(colSeverity) || null,
+      activity: getVal(colActivity) || null,
       tags,
       assignedTo,
       plannedEffort,
@@ -315,6 +342,41 @@ export function parseUploadedCsvData(csvText, fileName = 'Uploaded Sprint CSV') 
   const maxDateKey =
     allDateKeys[allDateKeys.length - 1] || toDateKey(defaultEnd);
 
+  // Guarantee all items have schedule dates within the sprint window so they appear in TeamScheduleView
+  for (const it of items) {
+    if (!it.startDayKey && !it.dueDayKey) {
+      it.startDayKey = minDateKey;
+      it.dueDayKey = maxDateKey;
+      it.startDate = it.startDate || `${minDateKey}T00:00:00Z`;
+      it.finishDate = it.finishDate || `${maxDateKey}T23:59:59Z`;
+      it.dueDate = it.dueDate || `${maxDateKey}T23:59:59Z`;
+    } else if (!it.startDayKey && it.dueDayKey) {
+      it.startDayKey = it.dueDayKey;
+      it.startDate = it.startDate || `${it.dueDayKey}T00:00:00Z`;
+    } else if (it.startDayKey && !it.dueDayKey) {
+      it.dueDayKey = it.startDayKey;
+      it.finishDate = it.finishDate || `${it.startDayKey}T23:59:59Z`;
+    }
+  }
+
+  // Build default capacity (6h/day) for every member found in the CSV
+  const memberMap = new Map();
+  for (const it of items) {
+    if (it.assignedTo?.name && it.assignedTo.name !== 'Unassigned') {
+      if (!memberMap.has(it.assignedTo.name)) {
+        memberMap.set(it.assignedTo.name, {
+          name: it.assignedTo.name,
+          email: it.assignedTo.email || '',
+          avatar: it.assignedTo.avatar || '',
+          capacityPerDay: 6,
+          activities: [{ name: 'Development', capacityPerDay: 6 }],
+          daysOff: [],
+        });
+      }
+    }
+  }
+  const capacities = Array.from(memberMap.values());
+
   const teams = Array.from(teamsSet).map((name, idx) => ({
     id: `csv-team-${idx + 1}`,
     name,
@@ -354,6 +416,7 @@ export function parseUploadedCsvData(csvText, fileName = 'Uploaded Sprint CSV') 
     teams,
     iterations,
     items,
+    capacities,
   };
 }
 

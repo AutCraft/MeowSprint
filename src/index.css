@@ -264,6 +264,27 @@
   mask-image: radial-gradient(ellipse 85% 75% at 50% 25%, #000 50%, transparent 100%);
 }
 
+/* AI Chat Dialog Pop-in Animation */
+@keyframes chatPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.88) translateY(14px);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.02) translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-chat-pop {
+  animation: chatPopIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  transform-origin: bottom right;
+}
+
 /* Print & PDF Export Formatting */
 @media print {
   @page {
@@ -315,5 +336,27 @@
   .rounded-md {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  .print\:block {
+    display: block !important;
+  }
+
+  .print\:max-h-none {
+    max-height: none !important;
+  }
+
+  .print\:overflow-visible {
+    overflow: visible !important;
+  }
+
+  .print\:break-inside-avoid {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .print\:break-inside-auto {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
   }
 }

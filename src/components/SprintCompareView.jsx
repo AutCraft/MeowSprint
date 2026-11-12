@@ -11,6 +11,8 @@ import {
   Clock,
 } from 'lucide-react';
 import { WorkItemTypeBadge } from './TeamScheduleView.jsx';
+import CustomDropdown from './CustomDropdown.jsx';
+import AnimatedCounter from './AnimatedCounter.jsx';
 
 const DONE_STATES = new Set(['Done', 'Closed', 'Resolved', 'Completed']);
 const ACTIVE_STATES = new Set([
@@ -257,20 +259,17 @@ export default function SprintCompareView({
                 </span>
               )}
             </div>
-            <div className="relative">
-              <select
-                value={primaryIterationPath}
-                onChange={(e) => onChangePrimaryIteration(e.target.value)}
-                className="w-full h-10 pl-3 pr-9 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm font-mono appearance-none"
-              >
-                {iterations.map((it) => (
-                  <option key={it.id} value={it.path}>
-                    {it.name} ({it.path})
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-4 h-4 text-body absolute right-3 top-3 pointer-events-none" />
-            </div>
+            <CustomDropdown
+              value={primaryIterationPath}
+              onChange={onChangePrimaryIteration}
+              placeholder="เลือก Sprint หลัก..."
+              options={iterations.map((it) => ({
+                value: it.path,
+                label: it.name,
+                subtitle: it.path,
+                badge: it.timeFrame === 'current' ? 'CURRENT' : null,
+              }))}
+            />
           </div>
 
           <div className="md:col-span-1 flex justify-center">
@@ -291,20 +290,17 @@ export default function SprintCompareView({
                 </span>
               )}
             </div>
-            <div className="relative">
-              <select
-                value={compareIterationPath}
-                onChange={(e) => onChangeCompareIteration(e.target.value)}
-                className="w-full h-10 pl-3 pr-9 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm font-mono appearance-none"
-              >
-                {iterations.map((it) => (
-                  <option key={it.id} value={it.path}>
-                    {it.name} ({it.path})
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-4 h-4 text-body absolute right-3 top-3 pointer-events-none" />
-            </div>
+            <CustomDropdown
+              value={compareIterationPath}
+              onChange={onChangeCompareIteration}
+              placeholder="เลือก Sprint เปรียบเทียบ..."
+              options={iterations.map((it) => ({
+                value: it.path,
+                label: it.name,
+                subtitle: it.path,
+                badge: it.timeFrame === 'current' ? 'CURRENT' : null,
+              }))}
+            />
           </div>
         </div>
       </div>
@@ -337,7 +333,7 @@ export default function SprintCompareView({
                 </div>
                 <div className="flex items-baseline gap-3 mt-2">
                   <span className="text-display-lg text-ink">
-                    {statsA.completionRate}%
+                    <AnimatedCounter value={statsA.completionRate} suffix="%" />
                   </span>
                   <span className="text-body-sm text-mute font-mono">
                     vs {statsB.completionRate}%
@@ -372,7 +368,7 @@ export default function SprintCompareView({
                 </div>
                 <div className="flex items-baseline gap-3 mt-2">
                   <span className="text-display-lg text-on-primary font-mono">
-                    {formatNumber(statsA.plannedEffort)}h
+                    <AnimatedCounter value={statsA.plannedEffort} decimals={1} suffix="h" />
                   </span>
                   <span className="text-body-sm text-mute font-mono">
                     vs {formatNumber(statsB.plannedEffort)}h
@@ -404,7 +400,7 @@ export default function SprintCompareView({
                 </div>
                 <div className="flex items-baseline gap-3 mt-2">
                   <span className="text-display-lg text-ink font-mono">
-                    {formatNumber(statsA.actualEffort)}h
+                    <AnimatedCounter value={statsA.actualEffort} decimals={1} suffix="h" />
                   </span>
                   <span className="text-body-sm text-mute font-mono">
                     vs {formatNumber(statsB.actualEffort)}h
@@ -436,7 +432,7 @@ export default function SprintCompareView({
                 </div>
                 <div className="flex items-baseline gap-3 mt-2">
                   <span className="text-display-lg text-ink font-mono">
-                    {statsA.pbiDone}/{statsA.pbiTotal}
+                    <AnimatedCounter value={statsA.pbiDone} />/{statsA.pbiTotal}
                   </span>
                   <span className="text-body-sm text-mute font-mono">
                     vs {statsB.pbiDone}/{statsB.pbiTotal}

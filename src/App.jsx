@@ -17,6 +17,7 @@ import {
   ArrowUpRight,
   ArrowLeftRight,
   LogOut,
+  RotateCcw,
   Lightbulb,
   LightbulbOff,
   PieChart,
@@ -37,9 +38,15 @@ import LoginView from './components/LoginView.jsx';
 import SlidingTabs from './components/SlidingTabs.jsx';
 import MemberProfileModal from './components/MemberProfileModal.jsx';
 import AIChatBot from './components/AIChatBot.jsx';
+import CustomDropdown from './components/CustomDropdown.jsx';
+import AnimatedCounter from './components/AnimatedCounter.jsx';
+import TabSkeletonLoader from './components/TabSkeletonLoader.jsx';
+import CardDetailModal from './components/CardDetailModal.jsx';
+import ConfigModal from './components/ConfigModal.jsx';
 import {
   loadActiveSession,
   clearActiveSession,
+  clearRememberedCreds,
   saveCsvSession,
   apiFetch,
   copyTextToClipboard,
@@ -180,9 +187,32 @@ export default function App() {
     }
   });
 
+  const [customDailyHours, setCustomDailyHours] = useState(() => {
+    try {
+      const v = localStorage.getItem('meowsprint_daily_hours');
+      return v ? Number(v) : 6;
+    } catch {
+      return 6;
+    }
+  });
+
+  const handleChangeDefaultHours = useCallback((hrs) => {
+    setCustomDailyHours(hrs);
+    try {
+      localStorage.setItem('meowsprint_daily_hours', String(hrs));
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const handleToggleHolidayDate = useCallback((isoDate, isNowHoliday) => {
     setCustomHolidaysMap((prev) => {
-      const next = { ...prev, [isoDate]: isNowHoliday };
+      const next = { ...prev };
+      if (isNowHoliday) {
+        next[isoDate] = true;
+      } else {
+        delete next[isoDate];
+      }
       try {
         localStorage.setItem('meowsprint_custom_holidays', JSON.stringify(next));
       } catch {
@@ -204,6 +234,7 @@ export default function App() {
   // UI View & Filter states
   // 'overview' | 'schedule' | 'prs' | 'compare' | 'hierarchy' | 'workload' | 'table' | 'report'
   const [activeTab, setActiveTab] = useState('overview');
+  const [renderedTab, setRenderedTab] = useState('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [stateFilter, setStateFilter] = useState('ALL');
@@ -213,6 +244,65 @@ export default function App() {
   const [expandedExecuteTests, setExpandedExecuteTests] = useState(() => new Set());
   const [copiedReport, setCopiedReport] = useState(false);
   const [selectedProfileMember, setSelectedProfileMember] = useState(null);
+  const [tabSwitching, setTabSwitching] = useState(false);
+  const [showConfigModal, setShowConfigModal] = useState(false);
+  const [selectedCardDetail, setSelectedCardDetail] = useState(null);
+  const [allWorkspaceItems, setAllWorkspaceItems] = useState([]);
+
+  const handleSelectCard = useCallback((cardOrId) => {
+    if (!cardOrId) {
+      setSelectedCardDetail(null);
+      return;
+    }
+    if (typeof cardOrId === 'object' && cardOrId.id) {
+      setSelectedCardDetail(cardOrId);
+      return;
+    }
+    const numId = Number(cardOrId);
+    const found =
+      sprintData.items.find((i) => Number(i.id) === numId) ||
+      compareSprintData?.items?.find((i) => Number(i.id) === numId) ||
+      sprintData.externalParents.find((p) => Number(p.id) === numId) ||
+      (session?.csvData?.items || []).find((i) => Number(i.id) === numId) || {
+        id: numId,
+        title: `Work Item #${numId}`,
+        type: 'Task',
+        state: 'Active',
+        webUrl:
+          config?.org && config?.project
+            ? `https://dev.azure.com/${config.org}/${config.project}/_workitems/edit/${numId}`
+            : '#',
+      };
+    setSelectedCardDetail(found);
+  }, [sprintData, compareSprintData, session, config]);
+
+  const tabSwitchTimerRef = useRef(null);
+
+  const handleTabChange = useCallback((tabId) => {
+    if (tabId === activeTab) return;
+    // 1. Immediately update activeTab so navbar indicator glides smoothly across without main-thread blocking
+    setActiveTab(tabId);
+    if (tabSwitchTimerRef.current) clearTimeout(tabSwitchTimerRef.current);
+
+    // Fallback timer: if onTransitionEnd does not fire within 350ms, switch anyway
+    tabSwitchTimerRef.current = setTimeout(() => {
+      setTabSwitching(true);
+      setRenderedTab(tabId);
+      tabSwitchTimerRef.current = setTimeout(() => {
+        setTabSwitching(false);
+      }, 180);
+    }, 320);
+  }, [activeTab]);
+
+  const handleTabAnimationComplete = useCallback((tabId) => {
+    // 2. Fired when navbar pill physically lands and finishes sliding at the target tab
+    if (tabSwitchTimerRef.current) clearTimeout(tabSwitchTimerRef.current);
+    setTabSwitching(true);
+    setRenderedTab(tabId);
+    tabSwitchTimerRef.current = setTimeout(() => {
+      setTabSwitching(false);
+    }, 180);
+  }, []);
 
   const csvFileInputRef = useRef(null);
 
@@ -273,18 +363,38 @@ export default function App() {
   }, [session, config.project]);
 
   const handleLogout = useCallback(() => {
-    clearActiveSession();
     try {
+      localStorage.clear();
       sessionStorage.clear();
     } catch {
       // ignore
     }
+    clearActiveSession();
+    clearRememberedCreds();
     setSession(null);
     setTeams([]);
     setSelectedTeams([]);
     setIterations([]);
     setSelectedIterationPath('');
     setCompareIterationPath('');
+    setSprintData({
+      items: [],
+      externalParents: [],
+      capacities: [],
+      teamDaysOff: [],
+      totalCount: 0,
+    });
+    setCompareSprintData({
+      items: [],
+      externalParents: [],
+      capacities: [],
+      teamDaysOff: [],
+      totalCount: 0,
+    });
+    setSelectedProfileMember(null);
+    setSelectedCardDetail(null);
+    setActiveTab('overview');
+    setRenderedTab('overview');
     setError(null);
   }, []);
 
@@ -546,6 +656,41 @@ export default function App() {
   useEffect(() => {
     fetchSprintItems();
   }, [fetchSprintItems]);
+
+  // Background fetch all workspace items across all sprints for AI assistant context
+  const fetchAllWorkspaceItems = useCallback(async () => {
+    if (!session || selectedTeams.length === 0) return;
+    if (session.mode === 'csv') {
+      if (session.csvData?.items) {
+        setAllWorkspaceItems(session.csvData.items);
+      }
+      return;
+    }
+    try {
+      const params = new URLSearchParams({
+        teams: selectedTeams.join(','),
+        allSprints: 'true',
+        filterByTeamArea: 'true',
+      });
+      const data = await apiFetch(`/api/sprint-items?${params.toString()}`);
+      if (Array.isArray(data?.items) && data.items.length > 0) {
+        const normalized = data.items.map((it) => ({
+          ...it,
+          type: it.type?.toLowerCase().includes('bug') ? 'Bug' : it.type,
+        }));
+        setAllWorkspaceItems(normalized);
+      }
+    } catch {
+      // Background AI context fetch error is non-blocking
+    }
+  }, [session, selectedTeams]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchAllWorkspaceItems();
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [fetchAllWorkspaceItems]);
 
   // 4. Load comparison sprint work items + capacities
   const fetchCompareSprintItems = useCallback(async () => {
@@ -1122,11 +1267,19 @@ export default function App() {
       'State',
       'Title',
       'AssignedTo',
+      'AssignedEmail',
+      'DelayStatus',
+      'DelayDays',
+      'Tags',
       'PlannedEffort',
       'ActualEffort',
       'RemainingWork',
       'StartDate',
-      'FinishDate',
+      'DueDate',
+      'ActivatedDate',
+      'ClosedDate',
+      'HasPR',
+      'PRCount',
       'ParentID',
       'AreaPath',
       'IterationPath',
@@ -1146,15 +1299,23 @@ export default function App() {
         it.state,
         it.title,
         it.assignedTo?.name || 'Unassigned',
-        it.plannedEffort,
-        it.actualEffort,
-        it.remainingWork,
-        it.startDate || '',
-        it.finishDate || '',
+        it.assignedTo?.uniqueName || it.assignedTo?.email || '',
+        it.delayStatus || '',
+        it.delayDays ?? '',
+        it.tags || '',
+        it.plannedEffort ?? 0,
+        it.actualEffort ?? 0,
+        it.remainingWork ?? 0,
+        it.rawStartDate || it.startDayKey || it.startDate || '',
+        it.rawDueDate || it.explicitDueDayKey || it.dueDayKey || it.finishDate || '',
+        it.activatedDate || it.activatedDayKey || '',
+        it.closedDate || it.closedDayKey || '',
+        it.hasPr ? 'Yes' : 'No',
+        it.prCount || 0,
         it.parentId || '',
-        it.areaPath,
-        it.iterationPath,
-        it.webUrl,
+        it.areaPath || '',
+        it.iterationPath || '',
+        it.webUrl || '',
       ]
         .map(escapeCsv)
         .join(',')
@@ -1355,28 +1516,33 @@ export default function App() {
           <SlidingTabs
             tabs={navTabs}
             activeId={activeTab}
-            onChange={setActiveTab}
+            onChange={handleTabChange}
+            onAnimationComplete={handleTabAnimationComplete}
             className="hidden xl:flex items-center gap-1 bg-canvas-soft p-1 rounded-pill-sm border border-hairline"
             tabClassName="px-3.5 py-1.5 text-body-sm"
           />
 
           {/* Right Nav CTAs */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <input
-              ref={csvFileInputRef}
-              type="file"
-              accept=".csv,text/csv"
-              onChange={handleReuploadCsv}
-              className="hidden"
-            />
-            <button
-              onClick={() => csvFileInputRef.current?.click()}
-              title="อัปโหลดไฟล์ CSV ใหม่"
-              className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors"
-            >
-              <Upload className="w-3.5 h-3.5 text-link" />
-              <span className="hidden sm:inline">Upload CSV</span>
-            </button>
+            {session.mode === 'csv' && (
+              <>
+                <input
+                  ref={csvFileInputRef}
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={handleReuploadCsv}
+                  className="hidden"
+                />
+                <button
+                  onClick={() => csvFileInputRef.current?.click()}
+                  title="อัปโหลดไฟล์ CSV ใหม่"
+                  className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <Upload className="w-3.5 h-3.5 text-link" />
+                  <span className="hidden sm:inline">Upload CSV</span>
+                </button>
+              </>
+            )}
 
             {session.mode !== 'csv' && (
               <button
@@ -1396,6 +1562,19 @@ export default function App() {
             )}
 
             <button
+              type="button"
+              onClick={() => setShowConfigModal(true)}
+              title="ตั้งค่าระบบและปฏิทินวันหยุด (Holiday Calendar)"
+              className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas hover:bg-canvas-soft-2 text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Calendar className="w-3.5 h-3.5 text-link" />
+              <span className="hidden sm:inline">ตั้งค่า / วันหยุด</span>
+              {Object.keys(customHolidaysMap || {}).length > 0 && (
+                <span className="w-1.5 h-1.5 rounded-full bg-error" />
+              )}
+            </button>
+
+            <button
               onClick={handleExportCsv}
               disabled={filteredItems.length === 0}
               className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
@@ -1406,11 +1585,11 @@ export default function App() {
 
             <button
               onClick={handleLogout}
-              title={`ออกจากระบบ / เปลี่ยนไฟล์ CSV หรือ Token (${config.org}/${config.project})`}
+              title={`ล้างข้อมูลทั้งหมดและรีเซ็ตเซสชัน (${config.org}/${config.project})`}
               className="h-8 sm:h-7 px-2.5 rounded-sm bg-primary text-on-primary hover:bg-ink/90 text-body-sm-strong inline-flex items-center gap-1.5 transition-colors"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Logout</span>
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">ล้างข้อมูล</span>
             </button>
           </div>
         </div>
@@ -1419,7 +1598,8 @@ export default function App() {
         <SlidingTabs
           tabs={navTabs}
           activeId={activeTab}
-          onChange={setActiveTab}
+          onChange={handleTabChange}
+          onAnimationComplete={handleTabAnimationComplete}
           className="flex xl:hidden items-center gap-1.5 overflow-x-auto no-scrollbar px-3.5 sm:px-6 py-2 border-t border-hairline bg-canvas-soft/80"
           tabClassName="px-3 py-1.5 text-caption sm:text-body-sm border border-hairline"
         />
@@ -1573,32 +1753,21 @@ export default function App() {
             </div>
 
             {/* 2. Primary Sprint Selector */}
-            <div
-              className={
-                activeTab === 'overview' || activeTab === 'report'
-                  ? 'flex-1 min-w-0'
-                  : 'flex-1 min-w-0'
-              }
-            >
+            <div className="flex-1 min-w-0">
               <label className="block text-caption-mono uppercase text-ink font-medium mb-1.5">
                 2. SPRINT หลัก
               </label>
-              <div className="relative">
-                <select
-                  value={selectedIterationPath}
-                  onChange={(e) => setSelectedIterationPath(e.target.value)}
-                  disabled={loadingIterations || iterations.length === 0}
-                  className="w-full h-10 pl-3 pr-8 rounded-sm bg-canvas text-ink border border-ink focus:outline-none text-body-sm appearance-none font-mono"
-                >
-                  {iterations.map((it) => (
-                    <option key={it.id} value={it.path}>
-                      {it.name} ({it.path})
-                      {it.timeFrame === 'current' ? ' ★ Current' : ''}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-4 h-4 text-body absolute right-2.5 top-3 pointer-events-none" />
-              </div>
+              <CustomDropdown
+                value={selectedIterationPath}
+                onChange={setSelectedIterationPath}
+                disabled={loadingIterations || iterations.length === 0}
+                options={iterations.map((it) => ({
+                  value: it.path,
+                  label: `${it.name}${it.timeFrame === 'current' ? ' ★ Current' : ''}`,
+                }))}
+                placeholder="เลือก Sprint หลัก"
+                className="w-full"
+              />
             </div>
 
             {/* 3. Compare Sprint Selector (Shown in Overview & Report) */}
@@ -1607,22 +1776,17 @@ export default function App() {
                 <label className="block text-caption-mono uppercase text-mute mb-1.5">
                   3. เทียบกับ SPRINT
                 </label>
-                <div className="relative">
-                  <select
-                    value={compareIterationPath}
-                    onChange={(e) => setCompareIterationPath(e.target.value)}
-                    disabled={loadingIterations || iterations.length === 0}
-                    className="w-full h-10 pl-3 pr-8 rounded-sm bg-canvas-soft text-ink border border-hairline hover:border-hairline-strong focus:border-ink focus:outline-none text-body-sm appearance-none font-mono"
-                  >
-                    {iterations.map((it) => (
-                      <option key={it.id} value={it.path}>
-                        {it.name}
-                        {it.timeFrame === 'current' ? ' (Current)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-4 h-4 text-body absolute right-2.5 top-3 pointer-events-none" />
-                </div>
+                <CustomDropdown
+                  value={compareIterationPath}
+                  onChange={setCompareIterationPath}
+                  disabled={loadingIterations || iterations.length === 0}
+                  options={iterations.map((it) => ({
+                    value: it.path,
+                    label: `${it.name}${it.timeFrame === 'current' ? ' (Current)' : ''}`,
+                  }))}
+                  placeholder="เลือก Sprint เทียบ"
+                  className="w-full"
+                />
               </div>
             )}
 
@@ -1669,26 +1833,12 @@ export default function App() {
 
       {/* Main Content Container */}
       <main className="max-w-page w-full mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6 pb-6 sm:pb-10 flex-1 space-y-6 sm:space-y-10">
-        {loadingItems ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-            {[1, 2, 3, 4].map((n) => (
-              <div
-                key={n}
-                className="bg-canvas rounded-lg p-5 sm:p-6 shadow-level-3 h-56 animate-pulse flex flex-col justify-between"
-              >
-                <div className="h-4 w-32 bg-canvas-soft-2 rounded-xs" />
-                <div className="h-12 w-24 bg-canvas-soft-2 rounded-xs" />
-                <div className="space-y-2">
-                  <div className="h-3 w-full bg-canvas-soft-2 rounded-xs" />
-                  <div className="h-3 w-2/3 bg-canvas-soft-2 rounded-xs" />
-                </div>
-              </div>
-            ))}
-          </div>
+        {loadingItems || tabSwitching ? (
+          <TabSkeletonLoader />
         ) : (
           <>
             {/* TAB: OVERVIEW (Cleaned up: Top KPI Cards + Incomplete Card + Pie/Donut Charts + State/Type Breakdown only) */}
-            {activeTab === 'overview' && (
+            {renderedTab === 'overview' && (
               <div className="space-y-6 sm:space-y-8">
                 {/* 4-Up Featured KPI Cards */}
                 <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5">
@@ -1704,8 +1854,8 @@ export default function App() {
                         </span>
                       </div>
                       <div className="flex flex-wrap items-baseline gap-2">
-                        <span className="text-display-lg sm:text-display-xl">
-                          {analytics.completionRate}%
+                        <span className="text-display-lg sm:text-display-xl font-mono">
+                          <AnimatedCounter value={analytics.completionRate} suffix="%" />
                         </span>
                         <span className="text-body-sm text-body">
                           ({analytics.doneCount}/{analytics.total} done)
@@ -1755,32 +1905,32 @@ export default function App() {
                         <div>
                           <div className="text-caption-mono text-mute">DONE</div>
                           <div className="text-body-md-strong text-success-deep font-mono mt-0.5">
-                            {analytics.doneCount}
+                            <AnimatedCounter value={analytics.doneCount} />
                           </div>
                         </div>
                         <div>
                           <div className="text-caption-mono text-mute">REVIEW</div>
                           <div className="text-body-md-strong text-warning-deep font-mono mt-0.5">
-                            {analytics.reviewCount}
+                            <AnimatedCounter value={analytics.reviewCount} />
                           </div>
                         </div>
                         <div>
                           <div className="text-caption-mono text-mute">PROG</div>
                           <div className="text-body-md-strong text-link-deep font-mono mt-0.5">
-                            {analytics.inProgressOnlyCount}
+                            <AnimatedCounter value={analytics.inProgressOnlyCount} />
                           </div>
                         </div>
                         <div>
                           <div className="text-caption-mono text-mute">TO DO</div>
                           <div className="text-body-md-strong text-body font-mono mt-0.5">
-                            {analytics.todoCount}
+                            <AnimatedCounter value={analytics.todoCount} />
                           </div>
                         </div>
                       </div>
                     </div>
 
                     <button
-                      onClick={() => setActiveTab('compare')}
+                      onClick={() => handleTabChange('compare')}
                       className="w-full h-9 px-3 rounded-pill bg-canvas text-ink border border-hairline hover:border-ink text-caption-mono inline-flex items-center justify-center gap-1.5 transition-colors"
                     >
                       <span className="truncate">เปรียบเทียบ Sprint</span>
@@ -1800,8 +1950,8 @@ export default function App() {
                         </span>
                       </div>
                       <div className="flex flex-wrap items-baseline gap-2">
-                        <span className="text-display-lg sm:text-display-xl">
-                          {formatNumber(analytics.plannedEffort)}h
+                        <span className="text-display-lg sm:text-display-xl font-mono">
+                          <AnimatedCounter value={analytics.plannedEffort} suffix="h" />
                         </span>
                         <span className="text-caption-mono text-mute">
                           PLANNED
@@ -1851,7 +2001,7 @@ export default function App() {
                     </div>
 
                     <button
-                      onClick={() => setActiveTab('schedule')}
+                      onClick={() => handleTabChange('schedule')}
                       className="w-full h-9 px-3 rounded-pill bg-canvas text-ink hover:bg-canvas-soft text-caption-mono font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
                     >
                       <span className="truncate">ตารางเวลาทีม & วันหยุด</span>
@@ -1871,8 +2021,8 @@ export default function App() {
                         </span>
                       </div>
                       <div className="flex flex-wrap items-baseline gap-2">
-                        <span className="text-display-lg sm:text-display-xl">
-                          {analytics.pbiDone}/{analytics.pbiTotal}
+                        <span className="text-display-lg sm:text-display-xl font-mono">
+                          <AnimatedCounter value={analytics.pbiDone} />/{analytics.pbiTotal}
                         </span>
                         <span className="text-body-sm text-body">
                           PBIs Done
@@ -1905,7 +2055,7 @@ export default function App() {
                     </div>
 
                     <button
-                      onClick={() => setActiveTab('hierarchy')}
+                      onClick={() => handleTabChange('hierarchy')}
                       className="w-full h-9 px-3 rounded-pill bg-primary text-on-primary hover:bg-ink/90 text-caption-mono inline-flex items-center justify-center gap-1.5 transition-colors"
                     >
                       <span className="truncate">ดูโครงสร้าง PBI & Child Cards</span>
@@ -1939,7 +2089,7 @@ export default function App() {
                               : 'text-success-deep'
                           }`}
                         >
-                          {analytics.incompleteCount}
+                          <AnimatedCounter value={analytics.incompleteCount} />
                         </span>
                         <span className="text-body-sm text-body">
                           การ์ดข้อมูลไม่ครบ
@@ -1986,7 +2136,7 @@ export default function App() {
                         setTypeFilter('ALL');
                         setStateFilter('ALL');
                         setAssigneeFilter('ALL');
-                        setActiveTab('table');
+                        handleTabChange('table');
                       }}
                       disabled={analytics.incompleteCount === 0}
                       className="w-full h-9 px-3 rounded-pill bg-warning-soft hover:bg-warning/20 text-warning-deep border border-warning/30 text-caption-mono font-medium inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40"
@@ -2143,7 +2293,7 @@ export default function App() {
                             onClick={() => {
                               setIncompleteOnlyFilter(false);
                               setStateFilter(state);
-                              setActiveTab('table');
+                              handleTabChange('table');
                             }}
                             className="w-full text-left group p-2.5 rounded-sm hover:bg-canvas-soft transition-colors border border-transparent hover:border-hairline"
                           >
@@ -2225,7 +2375,7 @@ export default function App() {
                                 onClick={() => {
                                   setIncompleteOnlyFilter(false);
                                   setTypeFilter(row.type);
-                                  setActiveTab('table');
+                                  handleTabChange('table');
                                 }}
                                 className="hover:bg-canvas-soft cursor-pointer transition-colors"
                               >
@@ -2258,7 +2408,7 @@ export default function App() {
             )}
 
             {/* TAB: TEAM SCHEDULE (ตารางเวลาทีม) */}
-            {activeTab === 'schedule' && (
+            {renderedTab === 'schedule' && (
               <TeamScheduleView
                 iteration={currentIterationObj}
                 items={sprintData.items}
@@ -2268,16 +2418,18 @@ export default function App() {
                 customHolidaysMap={customHolidaysMap}
                 onToggleHolidayDate={handleToggleHolidayDate}
                 onResetCustomHolidays={handleResetCustomHolidays}
+                onOpenConfigModal={() => setShowConfigModal(true)}
                 onOpenMemberProfile={(member) => setSelectedProfileMember(member)}
                 onSelectAssignee={(name) => {
                   setAssigneeFilter(name);
-                  setActiveTab('table');
+                  handleTabChange('table');
                 }}
+                onSelectCard={handleSelectCard}
               />
             )}
 
             {/* TAB: PULL REQUESTS & PIPELINES */}
-            {activeTab === 'prs' && (
+            {renderedTab === 'prs' && (
               <PullRequestsView
                 selectedTeam={primaryTeamName}
                 selectedTeams={selectedTeams}
@@ -2286,7 +2438,7 @@ export default function App() {
             )}
 
             {/* TAB: SPRINT COMPARE */}
-            {activeTab === 'compare' && (
+            {renderedTab === 'compare' && (
               <SprintCompareView
                 iterations={iterations}
                 primaryIterationPath={selectedIterationPath}
@@ -2300,7 +2452,7 @@ export default function App() {
             )}
 
             {/* TAB: FULL HIERARCHY VIEW (Fixed duplicate PBIs + ExecuteTest -> Test Card nesting) */}
-            {activeTab === 'hierarchy' && (
+            {renderedTab === 'hierarchy' && (
               <section className="space-y-4 sm:space-y-6">
                 <div className="bg-canvas rounded-md p-4 sm:p-6 shadow-level-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
                   <div>
@@ -2308,7 +2460,7 @@ export default function App() {
                       PARENT-CHILD WORK ITEM TREE
                     </div>
                     <h2 className="text-display-md text-ink mt-0.5">
-                      PBIs & Child Cards Hierarchy ({hierarchyGroups.groups.length}{' '}
+                      PBIs & Child Cards Hierarchy (<AnimatedCounter value={hierarchyGroups.groups.length} />{' '}
                       groups).
                     </h2>
                     <p className="text-body-sm text-body mt-1">
@@ -2652,7 +2804,7 @@ export default function App() {
             )}
 
             {/* TAB: TEAM WORKLOAD (Added Bar Chart + Member Profile Modal trigger) */}
-            {activeTab === 'workload' && (
+            {renderedTab === 'workload' && (
               <section className="space-y-4 sm:space-y-6">
                 {/* Workload Bar Chart (แผนภูมิแท่งเปรียบเทียบภาระงานรายบุคคล) */}
                 {analytics.assignees.length > 0 && (
@@ -2713,18 +2865,27 @@ export default function App() {
                           guard++;
                         }
                       }
+                      // Fallback if sprintWorkDays is 0 (e.g. CSV or missing sprint dates)
+                      const effectiveWorkDays = sprintWorkDays > 0 ? sprintWorkDays : 10;
                       const capByName = new Map(
                         (sprintData.capacities || []).map((c) => [
                           c.name,
-                          (c.capacityPerDay || 0) * sprintWorkDays,
+                          (c.capacityPerDay || customDailyHours || 6) * effectiveWorkDays,
                         ])
                       );
-                      const rows = analytics.assignees.map((m) => ({
-                        member: m,
-                        capacity: capByName.get(m.name) || 0,
-                        planned: m.plannedEffort || 0,
-                        done: m.doneEffort || 0,
-                      }));
+                      const rows = analytics.assignees.map((m) => {
+                        const directCap = capByName.get(m.name);
+                        const capacity =
+                          directCap && directCap > 0
+                            ? directCap
+                            : effectiveWorkDays * (customDailyHours || 6); // Standard hours per working day
+                        return {
+                          member: m,
+                          capacity,
+                          planned: m.plannedEffort || 0,
+                          done: m.doneEffort || 0,
+                        };
+                      });
                       const chartMax = Math.max(
                         1,
                         ...rows.map((r) => Math.max(r.capacity, r.planned))
@@ -2844,7 +3005,7 @@ export default function App() {
                               </div>
                             </div>
                             <span className="px-2.5 py-0.5 rounded-full bg-success-soft border border-success/30 text-caption-mono text-success-deep shrink-0">
-                              {pct}%
+                              <AnimatedCounter value={pct} suffix="%" />
                             </span>
                           </div>
 
@@ -2905,7 +3066,7 @@ export default function App() {
                                 DONE
                               </div>
                               <div className="text-body-sm-strong text-success-deep font-mono">
-                                {member.done}
+                                <AnimatedCounter value={member.done} />
                               </div>
                             </div>
                             <div className="bg-canvas-soft rounded-sm p-1.5">
@@ -2913,7 +3074,7 @@ export default function App() {
                                 REVIEW
                               </div>
                               <div className="text-body-sm-strong text-warning-deep font-mono">
-                                {member.review}
+                                <AnimatedCounter value={member.review} />
                               </div>
                             </div>
                             <div className="bg-canvas-soft rounded-sm p-1.5">
@@ -2921,7 +3082,7 @@ export default function App() {
                                 PROG
                               </div>
                               <div className="text-body-sm-strong text-link-deep font-mono">
-                                {member.active - member.review}
+                                <AnimatedCounter value={member.active - member.review} />
                               </div>
                             </div>
                             <div className="bg-canvas-soft rounded-sm p-1.5">
@@ -2929,7 +3090,7 @@ export default function App() {
                                 TO DO
                               </div>
                               <div className="text-body-sm-strong text-body font-mono">
-                                {member.todo}
+                                <AnimatedCounter value={member.todo} />
                               </div>
                             </div>
                           </div>
@@ -2972,7 +3133,7 @@ export default function App() {
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setAssigneeFilter(member.name);
-                                setActiveTab('table');
+                                handleTabChange('table');
                               }}
                               className="h-8 px-2.5 rounded-sm bg-canvas-soft hover:bg-canvas-soft-2 border border-hairline text-caption-mono text-body hover:text-ink"
                             >
@@ -2988,7 +3149,7 @@ export default function App() {
             )}
 
             {/* TAB: ALL CARDS DATA TABLE */}
-            {activeTab === 'table' && (
+            {renderedTab === 'table' && (
               <section className="bg-canvas rounded-md shadow-level-3 overflow-hidden">
                 <div className="p-4 sm:p-6 border-b border-hairline space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -2997,8 +3158,8 @@ export default function App() {
                         AZURE BOARDS WORK ITEMS TABLE
                       </div>
                       <h2 className="text-display-sm text-ink mt-0.5">
-                        รายการการ์ดทั้งหมด ({filteredItems.length} จาก{' '}
-                        {analytics.total}).
+                        รายการการ์ดทั้งหมด (<AnimatedCounter value={filteredItems.length} /> จาก{' '}
+                        <AnimatedCounter value={analytics.total} />).
                       </h2>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -3012,7 +3173,7 @@ export default function App() {
                         }`}
                       >
                         <AlertTriangle className="w-3.5 h-3.5" />
-                        การ์ดข้อมูลไม่ครบ ({analytics.incompleteCount})
+                        การ์ดข้อมูลไม่ครบ (<AnimatedCounter value={analytics.incompleteCount} />)
                       </button>
 
                       {(typeFilter !== 'ALL' ||
@@ -3046,7 +3207,7 @@ export default function App() {
                           : 'bg-canvas-soft text-body border-hairline hover:text-ink'
                       }`}
                     >
-                      All Types ({analytics.total})
+                      All Types (<AnimatedCounter value={analytics.total} />)
                     </button>
                     {analytics.byType.map((t) => {
                       const active = typeFilter === t.type;
@@ -3093,44 +3254,44 @@ export default function App() {
                       />
                     </div>
 
-                    <select
+                    <CustomDropdown
                       value={typeFilter}
-                      onChange={(e) => setTypeFilter(e.target.value)}
-                      className="h-10 px-3 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm"
-                    >
-                      <option value="ALL">ทุกประเภทการ์ด (All Types)</option>
-                      {analytics.byType.map((t) => (
-                        <option key={t.type} value={t.type}>
-                          {t.type} ({t.total})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setTypeFilter}
+                      options={[
+                        { value: 'ALL', label: 'ทุกประเภทการ์ด (All Types)' },
+                        ...analytics.byType.map((t) => ({
+                          value: t.type,
+                          label: `${t.type} (${t.total})`,
+                        })),
+                      ]}
+                      className="w-full"
+                    />
 
-                    <select
+                    <CustomDropdown
                       value={stateFilter}
-                      onChange={(e) => setStateFilter(e.target.value)}
-                      className="h-10 px-3 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm"
-                    >
-                      <option value="ALL">ทุกสถานะ (All States)</option>
-                      {analytics.byState.map((s) => (
-                        <option key={s.state} value={s.state}>
-                          {s.state} ({s.count})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setStateFilter}
+                      options={[
+                        { value: 'ALL', label: 'ทุกสถานะ (All States)' },
+                        ...analytics.byState.map((s) => ({
+                          value: s.state,
+                          label: `${s.state} (${s.count})`,
+                        })),
+                      ]}
+                      className="w-full"
+                    />
 
-                    <select
+                    <CustomDropdown
                       value={assigneeFilter}
-                      onChange={(e) => setAssigneeFilter(e.target.value)}
-                      className="h-10 px-3 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm"
-                    >
-                      <option value="ALL">ทุกคน (All Assignees)</option>
-                      {analytics.assignees.map((a) => (
-                        <option key={a.name} value={a.name}>
-                          {a.name} ({a.total})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setAssigneeFilter}
+                      options={[
+                        { value: 'ALL', label: 'ทุกคน (All Assignees)' },
+                        ...analytics.assignees.map((a) => ({
+                          value: a.name,
+                          label: `${a.name} (${a.total})`,
+                        })),
+                      ]}
+                      className="w-full"
+                    />
                   </div>
                 </div>
 
@@ -3170,14 +3331,12 @@ export default function App() {
                         </div>
 
                         <div>
-                          <a
-                            href={item.webUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-body-sm-strong text-ink hover:text-link line-clamp-2"
+                          <div
+                            onClick={() => handleSelectCard(item)}
+                            className="text-body-sm-strong text-ink hover:text-link line-clamp-2 cursor-pointer"
                           >
                             {item.title}
-                          </a>
+                          </div>
                           {incompleteReasons.length > 0 && (
                             <div className="text-caption-mono text-warning-deep mt-1">
                               ⚠ ข้อมูลไม่ครบ: {incompleteReasons.join(', ')}
@@ -3268,21 +3427,22 @@ export default function App() {
                             }`}
                           >
                             <td className="py-2.5 px-3 font-mono text-caption whitespace-nowrap">
-                              <a
-                                href={item.webUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-link hover:underline inline-flex items-center gap-1"
+                              <button
+                                type="button"
+                                onClick={() => handleSelectCard(item)}
+                                className="text-link hover:underline font-mono text-caption font-medium"
                               >
                                 #{item.id}
-                                <ExternalLink className="w-3 h-3" />
-                              </a>
+                              </button>
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
                               <WorkItemTypeBadge type={item.type} showFull />
                             </td>
                             <td className="py-2.5 px-3 max-w-md">
-                              <div className="text-ink font-medium line-clamp-2">
+                              <div
+                                onClick={() => handleSelectCard(item)}
+                                className="text-ink font-medium line-clamp-2 cursor-pointer hover:text-link"
+                              >
                                 {item.title}
                               </div>
                               <div className="flex flex-wrap items-center gap-2 mt-0.5">
@@ -3347,7 +3507,7 @@ export default function App() {
             )}
 
             {/* TAB: REPORT ONLY */}
-            {activeTab === 'report' && (
+            {renderedTab === 'report' && (
               <SprintReportView
                 config={config}
                 selectedTeam={selectedTeamLabel}
@@ -3378,13 +3538,45 @@ export default function App() {
         />
       )}
 
-      {/* Floating AI Chatbot with Token Input */}
+      {/* Card Detail Modal */}
+      {selectedCardDetail && (
+        <CardDetailModal
+          item={selectedCardDetail}
+          onClose={() => setSelectedCardDetail(null)}
+        />
+      )}
+
+      {/* Config & Holiday Calendar Modal */}
+      {showConfigModal && (
+        <ConfigModal
+          isOpen={true}
+          customHolidaysMap={customHolidaysMap}
+          onToggleHolidayDate={handleToggleHolidayDate}
+          onResetCustomHolidays={handleResetCustomHolidays}
+          defaultHoursPerDay={customDailyHours}
+          onChangeDefaultHours={handleChangeDefaultHours}
+          onClose={() => setShowConfigModal(false)}
+        />
+      )}
+
+      {/* Floating AI Chatbot with Full Workspace & All Iteration Context */}
       <AIChatBot
         config={config}
         selectedTeams={selectedTeams}
+        allTeams={teams}
         iteration={currentIterationObj}
+        allIterations={iterations}
         analytics={analytics}
         items={sprintData.items}
+        allSprintItems={
+          session?.mode === 'csv'
+            ? session?.csvData?.items || sprintData.items
+            : allWorkspaceItems.length > 0
+            ? allWorkspaceItems
+            : sprintData.items
+        }
+        capacities={sprintData.capacities}
+        onSelectCard={handleSelectCard}
       />
 
       {/* Footer */}
@@ -3398,6 +3590,9 @@ export default function App() {
             />
             <span className="font-mono text-caption text-ink font-medium">
               MeowSprint · {config.project}
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-link-bg-soft/70 text-link-deep text-caption-mono font-semibold border border-link/30">
+              Beta 1.0
             </span>
           </div>
           <div className="text-caption-mono text-mute">

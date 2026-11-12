@@ -19,6 +19,8 @@ import {
   FileWarning,
 } from 'lucide-react';
 import { WorkItemTypeBadge } from './TeamScheduleView.jsx';
+import CustomDropdown from './CustomDropdown.jsx';
+import AnimatedCounter from './AnimatedCounter.jsx';
 import { apiFetch } from '../utils/auth.js';
 import { isDraftWorkItem } from '../utils/workItemHelpers.js';
 
@@ -412,7 +414,7 @@ export default function PullRequestsView({
             <GitPullRequest className="w-4 h-4 text-ink" />
           </div>
           <div className="text-display-md text-ink mt-1 font-mono">
-            {summary.total} PRs
+            <AnimatedCounter value={summary.total} suffix=" PRs" />
           </div>
           <div className="text-caption text-body mt-1">
             แสดงรายการ PR ของทีม ({totalProjectPrs} PR ในโปรเจกต์) · Draft {summary.draftCount} รายการ
@@ -433,7 +435,7 @@ export default function PullRequestsView({
             <UserCheck className="w-4 h-4 text-cyan" />
           </div>
           <div className="text-display-md text-on-primary mt-1 font-mono">
-            {summary.needConfirm} PRs
+            <AnimatedCounter value={summary.needConfirm} suffix=" PRs" />
           </div>
           <div className="text-caption text-cyan mt-1 font-mono">
             รอกด Approve · พร้อม Merge แล้ว {summary.readyToMerge} PR
@@ -458,7 +460,7 @@ export default function PullRequestsView({
             <Flame className="w-4 h-4 text-error-deep" />
           </div>
           <div className="text-display-md text-error-deep mt-1 font-mono">
-            {summary.failedPipelines} PRs
+            <AnimatedCounter value={summary.failedPipelines} suffix=" PRs" />
           </div>
           <div className="text-caption text-body mt-1">
             รันผ่าน {summary.passedPipelines} PR · กำลังรัน/รอคิว{' '}
@@ -482,7 +484,7 @@ export default function PullRequestsView({
             <ShieldAlert className="w-4 h-4 text-warning-deep" />
           </div>
           <div className="text-display-md text-warning-deep mt-1 font-mono">
-            {summary.conflicts} PRs
+            <AnimatedCounter value={summary.conflicts} suffix=" PRs" />
           </div>
           <div className="text-caption text-body mt-1">
             คลิกเพื่อกรองเฉพาะ PR ที่ติด Conflict
@@ -623,31 +625,33 @@ export default function PullRequestsView({
               />
             </div>
 
-            <select
+            <CustomDropdown
               value={authorFilter}
-              onChange={(e) => setAuthorFilter(e.target.value)}
-              className="h-10 px-3 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm"
-            >
-              <option value="ALL">คนเปิด PR ทั้งหมด (All Authors)</option>
-              {summary.authors.map((name) => (
-                <option key={name} value={name}>
-                  เปิดโดย: {name}
-                </option>
-              ))}
-            </select>
+              onChange={setAuthorFilter}
+              placeholder="คนเปิด PR ทั้งหมด"
+              options={[
+                { value: 'ALL', label: 'คนเปิด PR ทั้งหมด (All Authors)' },
+                ...summary.authors.map((name) => ({
+                  value: name,
+                  label: `เปิดโดย: ${name}`,
+                })),
+              ]}
+              className="min-w-[200px]"
+            />
 
-            <select
+            <CustomDropdown
               value={reviewerFilter}
-              onChange={(e) => setReviewerFilter(e.target.value)}
-              className="h-10 px-3 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm"
-            >
-              <option value="ALL">คนกด Confirm ทั้งหมด (All Reviewers)</option>
-              {summary.reviewers.map((name) => (
-                <option key={name} value={name}>
-                  Reviewer: {name}
-                </option>
-              ))}
-            </select>
+              onChange={setReviewerFilter}
+              placeholder="คนกด Confirm ทั้งหมด"
+              options={[
+                { value: 'ALL', label: 'คนกด Confirm ทั้งหมด (All Reviewers)' },
+                ...summary.reviewers.map((name) => ({
+                  value: name,
+                  label: `Reviewer: ${name}`,
+                })),
+              ]}
+              className="min-w-[220px]"
+            />
           </div>
         </div>
 
@@ -710,9 +714,9 @@ export default function PullRequestsView({
                           <ExternalLink className="w-3 h-3" />
                         </a>
                         {pr.isDraft && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep border border-warning/40 text-caption-mono font-semibold">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-link-bg-soft text-link-deep border border-link/30 text-caption-mono font-semibold">
                             <FileWarning className="w-3 h-3" />
-                            PR DRAFT
+                            DRAFT
                           </span>
                         )}
                         {draftLinkedCards.length > 0 && (

@@ -14,6 +14,15 @@ export function loadActiveSession() {
     if (parsed?.mode === 'csv' && parsed?.csvData) {
       return parsed;
     }
+    if (parsed?.mode === 'code' && parsed?.org && parsed?.project) {
+      return {
+        mode: 'code',
+        org: String(parsed.org).trim(),
+        project: String(parsed.project).trim(),
+        code: parsed.code || '',
+        pat: '',
+      };
+    }
     if (parsed?.org && parsed?.project && parsed?.pat) {
       return {
         mode: 'ado',
@@ -48,6 +57,31 @@ export function saveActiveSession({ org, project, pat }, remember = true) {
     }
   } catch {
     // ignore storage errors
+  }
+  return clean;
+}
+
+export function saveCodeSession({ org, project, code }, remember = true) {
+  const clean = {
+    mode: 'code',
+    org: String(org || '').trim(),
+    project: String(project || '').trim(),
+    code: String(code || '').trim(),
+    pat: '',
+    savedAt: new Date().toISOString(),
+  };
+  inMemorySession = clean;
+  try {
+    if (remember) {
+      localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(clean));
+      localStorage.setItem(REMEMBERED_CREDS_KEY, JSON.stringify(clean));
+    } else {
+      localStorage.removeItem(ACTIVE_SESSION_KEY);
+      localStorage.removeItem(REMEMBERED_CREDS_KEY);
+      sessionStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(clean));
+    }
+  } catch {
+    // ignore
   }
   return clean;
 }
@@ -100,6 +134,8 @@ export function clearRememberedCreds() {
     localStorage.removeItem(ACTIVE_SESSION_KEY);
     localStorage.removeItem(REMEMBERED_CREDS_KEY);
     sessionStorage.removeItem(ACTIVE_SESSION_KEY);
+    localStorage.clear();
+    sessionStorage.clear();
   } catch {
     // ignore
   }
@@ -108,11 +144,13 @@ export function clearRememberedCreds() {
 export function buildAdoHeaders(auth) {
   const session = auth || loadActiveSession();
   if (!session || session.mode === 'csv') return {};
-  return {
-    'x-ado-org': encodeURIComponent(session.org || ''),
-    'x-ado-project': encodeURIComponent(session.project || ''),
-    'x-ado-pat': session.pat || '',
-  };
+  const headers = {};
+  if (session.org) headers['x-ado-org'] = encodeURIComponent(session.org);
+  if (session.project)
+    headers['x-ado-project'] = encodeURIComponent(session.project);
+  if (session.pat) headers['x-ado-pat'] = session.pat;
+  if (session.code) headers['x-access-code'] = session.code;
+  return headers;
 }
 
 export async function apiFetch(url, options = {}, authOverride = null) {

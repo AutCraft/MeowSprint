@@ -4,11 +4,12 @@
   <img src="./src/img/Logo.png" alt="MeowSprint Logo" width="160" />
   <br />
   <h3>Modern, Fast & Elegant Azure DevOps Sprint Management Dashboard</h3>
-  <p>แดชบอร์ดบริหารจัดการ Sprint และติดตามสถานะงานบน Azure DevOps (รองรับทั้งโหมดอัปโหลดไฟล์ CSV และเชื่อมต่อ API)<br/>ใช้งานง่าย สวยงาม วิเคราะห์รอบ Sprint, ตารางงานทีม, วันหยุด, Workload รายบุคคล, Pull Requests และ AI Assistant ได้ในที่เดียว</p>
+  <p>แดชบอร์ดบริหารจัดการ Sprint และติดตามสถานะงานบน Azure DevOps (รองรับโหมด Access Code, อัปโหลด CSV และเชื่อมต่อ API)<br/>ใช้งานง่าย สวยงาม วิเคราะห์รอบ Sprint, ตารางงานทีม, วันหยุด, Workload รายบุคคล, Pull Requests และ AI Assistant เจาะลึกได้ในที่เดียว</p>
 
   <p>
+    <img src="https://img.shields.io/badge/Version-Beta_1.0-blue?style=flat-square" alt="Beta 1.0" />
     <img src="https://img.shields.io/badge/React-18.3.1-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React" />
-    <img src="https://img.shields.io/badge/Vite-5.4.10-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
+    <img src="https://img.shields.io/badge/Vite-5.4.21-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
     <img src="https://img.shields.io/badge/Tailwind_CSS-3.4.14-06B6D4?style=flat-square&logo=tailwind-css&logoColor=white" alt="Tailwind CSS" />
     <img src="https://img.shields.io/badge/Azure_DevOps-API_v7.1_%26_CSV-0078D7?style=flat-square&logo=azure-devops&logoColor=white" alt="Azure DevOps" />
     <img src="https://img.shields.io/badge/AI_Assistant-Gemini_%7C_Claude_%7C_OpenAI_%7C_Custom-7928CA?style=flat-square" alt="AI Ready" />
@@ -24,10 +25,12 @@
 - [ภาพรวมสถาปัตยกรรม (Architecture)](#-ภาพรวมสถาปัตยกรรม-architecture)
 - [โครงสร้างโปรเจกต์ (Project Structure)](#-โครงสร้างโปรเจกต์-project-structure)
 - [การติดตั้งและเริ่มต้นใช้งาน (Getting Started)](#-การติดตั้งและเริ่มต้นใช้งาน-getting-started)
-- [การเข้าใช้งาน (CSV Upload & Read-Only Token)](#-การเข้าใช้งาน-csv-upload--read-only-token)
-- [การใช้งาน AI Sprint Assistant](#-การใช้งาน-ai-sprint-assistant)
+- [การกำหนดค่าสภาพแวดล้อม (.env Configuration)](#-การกำหนดค่าสภาพแวดล้อม-env-configuration)
+- [ช่องทางการเข้าใช้งาน (Access Code, CSV & PAT)](#-ช่องทางการเข้าใช้งาน-access-code-csv--pat)
+- [การใช้งาน AI Sprint Assistant (Deep Context & Privacy)](#-การใช้งาน-ai-sprint-assistant-deep-context--privacy)
 - [การ Deploy](#-การ-deploy)
 - [Tech Stack](#-tech-stack)
+- [License](#-license)
 
 ---
 
@@ -35,45 +38,59 @@
 
 MeowSprint ออกแบบมาเพื่อแก้ปัญหาความซับซ้อนและการแสดงผลที่ดูยากของเครื่องมือทั่วไป ด้วย UI ที่คลีน เรียบง่าย สลับแท็บลื่นไหล และตอบโจทย์การทำงานแบบ Agile/Scrum:
 
-### 1. 📂 เข้าใช้งานได้ทันทีด้วย CSV Upload (หรือ Read-Only PAT)
-- **CSV Offline Mode (ช่องทางหลัก):** ลากและวางไฟล์ `.csv` ที่ Export จาก Azure Boards Queries หรือจาก MeowSprint เพื่อวิเคราะห์ข้อมูลได้ทันทีแบบ Local 100% โดยไม่ต้องใช้ Token
-- **Azure DevOps Token (ซ่อนไว้แบบพับเก็บ):** รองรับการเชื่อมต่อผ่าน REST API สำหรับดึงข้อมูลสด พร้อมคำแนะนำด้านความปลอดภัยให้กำหนดสิทธิ์เฉพาะ **Read-Only** เท่านั้น
-- **เลือกสรุปรวมหลายทีม (Multi-Team Checkbox):** สามารถติ๊กเลือกทีมมากกว่า 1 ทีมเพื่อรวมผลสรุปของการ์ดงาน, ความจุทีม (Capacity), และ Pull Requests เข้าด้วยกันได้ทันที
+### 1. 🔐 ช่องทางเข้าใช้งานที่ยืดหยุ่น (Access Code, CSV & Read-Only PAT)
+- **เข้าใช้งานด้วย Access Code (โหมดทีม):** สมาชิกในทีมใส่เพียง Access Code ประจำทีมก็สามารถเข้าดูข้อมูลโปรเจกต์สดได้ทันที โดยที่หัวหน้าทีมไม่ต้องแชร์ Personal Access Token (PAT) ให้ทุกคน
+  - รองรับทั้งรหัสตรง `MEOW_ACCESS_CODE` และแบบเข้ารหัสแฮช SHA-256 `MEOW_ACCESS_CODE_HASH`
+  - สามารถเปิดหรือปิดการแสดงช่องใส่ Access Code บนหน้า Login ได้อย่างอิสระผ่านตัวแปร `ENABLE_ACCESS_CODE=true/false` ใน `.env`
+- **CSV Offline Mode (ความปลอดภัยระดับสูงสุด):** ลากและวางไฟล์ `.csv` ที่ Export จาก Azure Boards เพื่อวิเคราะห์ข้อมูลแบบ Local 100% โดยไม่ต้องเชื่อมต่อเน็ตเวิร์ก
+- **Azure DevOps Token (PAT):** รองรับการเชื่อมต่อผ่าน REST API v7.1 พร้อมระบบซ่อนแบบพับเก็บและเน้นย้ำความปลอดภัยแบบ Read-Only
+- **เลือกสรุปรวมหลายทีม (Multi-Team Checkbox):** ติ๊กเลือกดูหลายทีมพร้อมกันเพื่อดูผลสรุปรวมของการ์ดงาน, ความจุทีม (Capacity), และ Pull Requests ได้ทันที
 
-### 2. 📊 Executive Overview, Pie Charts & Incomplete Data Tracker
-- สรุปตัวชี้วัดสำคัญของ Sprint: การ์ดทั้งหมด, งานที่เสร็จแล้ว (`Done` สีเขียว), ติดรีวิว (`Code Review` สีส้ม), กำลังทำ (`In Progress` สีฟ้า), และรอดำเนินการ (`To Do` สีเทา)
-- **การ์ดข้อมูลไม่ครบ (Incomplete Task & Bug Card):** แยกนับเฉพาะการ์ด **Task** และ **Bug** ที่ยังไม่ได้ระบุผู้รับผิดชอบ (`Unassigned`) หรือยังไม่ได้กรอกชั่วโมง `Planned Effort` (`0h`) เพื่อให้ทีมตรวจสอบความเรียบร้อยของบอร์ดได้ง่าย
-- **แผนภูมิวงกลม (Donut / Pie Charts):** แสดงสัดส่วนสถานะของการ์ดงานและสัดส่วนประเภทการ์ด (`Task` / `Bug` / `Test` / `PBI`)
+### 2. 📊 Executive Overview, Pie Charts & Animated Numbers
+- สรุปตัวชี้วัดสำคัญของ Sprint: การ์ดทั้งหมด, งานที่เสร็จแล้ว (`Done`), กำลังทำ (`In Progress`), ติดรีวิว (`Code Review`), และรอดำเนินการ (`To Do`)
+- **Animated Rolling Numbers:** ตัวเลขสรุป สถิติ และเปอร์เซ็นต์ในทุกหน้า แสดงผลด้วยเอฟเฟกต์ตัวเลขวิ่งลื่นไหล (60 FPS)
+- **การ์ดข้อมูลไม่ครบ (Incomplete Data Tracker):** กรองเฉพาะการ์ด **Task** และ **Bug** ที่ยังไม่ได้ระบุผู้รับผิดชอบ (`Unassigned`) หรือยังไม่ได้กรอกชั่วโมง `Planned Effort` (`0h`) พร้อมปุ่มคลิกไปดูตารางการ์ดเหล่านั้นได้ทันที
+- **แผนภูมิวงกลม (Donut / Pie Charts):** แสดงสัดส่วนสถานะงานและประเภทการ์ด (`Task` / `Bug` / `Test` / `PBI`)
 
-### 3. 📅 Team Schedule, Selectable Holidays & Smart Capacity
-- แสดงไทม์ไลน์การทำงานของสมาชิกในทีมแบบแยกรายบุคคล พร้อมสีแถบเส้นตามสถานะจริง (`To Do` = สีเทา, `In Progress` = สีฟ้า, `Code Review` = สีส้ม, `Done` = สีเขียว)
-- **เลือกปรับวันหยุดได้เอง (Selectable Holidays):** นอกจากดึงวันหยุดราชการไทยจาก MyHora และวันลาทีมจาก Azure DevOps แล้ว ผู้ใช้ยังสามารถคลิกที่หัวคอลัมน์วันหรือเปิดแผงจัดการวันหยุดเพื่อติ๊กเพิ่ม/ลดวันหยุดของทีมได้โดยตรง
+### 3. 📅 Team Schedule, Timeline เส้นตารางต่อเนื่อง & Smart Capacity
+- **Timeline Table ดีไซน์ประณีต:** เส้นแบ่งคอลัมน์วันแนวตั้ง (`border-hairline`) วิ่งต่อเนื่องตลอดทั้งแนวตารางอยู่ข้างหลังแถบงาน โดยแถบงานสีจะลอยอยู่ด้านหน้า (`z-10`) เชื่อมต่อกันแบบไร้รอยต่อ
+- **ตั้งค่าวันหยุดและชั่วโมงทำงาน (Custom Holidays & Daily Hours Modal):**
+  - ดึงวันหยุดราชการไทยอัตโนมัติจาก MyHora API
+  - มีหน้าต่างปฏิทินให้คลิกเลือก/ยกเลิกวันหยุดพิเศษของทีมได้เอง พร้อมตั้งค่าชั่วโมงทำงานต่อวัน (Default Hours/Day)
 - **คำนวณชั่วโมงคงเหลือตามจริง:**
-  - แสดงชั่วโมงเต็มทั้ง Sprint ไว้ที่ `SPRINT CAP` ด้านบน
-  - หักชั่วโมงของวันทำงานที่ผ่านไปแล้วออกอัตโนมัติ (`-6h` ต่อวันทำงานที่ผ่านไป เช่น วันอังคารจะหักชั่วโมงของวันจันทร์ออก 6 ชม.)
+  - หักชั่วโมงของวันทำงานที่ผ่านไปแล้วออกอัตโนมัติ
   - หักชั่วโมงของงานที่ทำเสร็จแล้ว (`Done`) ออกจากเวลาที่ต้องทำทั้งหมด
-- **สถานะติด Review & การ์ด Test ไม่นับว่าช้า:**
-  - แยกสถานะการ์ดที่อยู่ใน `Code Review` / `In Review` ออกเป็น **"ติด Review"** เพื่อสะท้อนกรณีที่ Dev ทำเสร็จแล้วแต่รอรีวิวหรือรอเปิด PR รวบยอด
-  - ยกเว้นการ์ดประเภท **Test (`Test Scenario` / `Test Case`)** ไม่ให้นับรวมเป็นงานล่าช้า (`Overdue` / `Completed Late`)
+- **การ์ด Test ไม่นับว่าช้า:** ยกเว้นการ์ดประเภท **Test** ไม่ให้นับเป็นงานล่าช้า (`Overdue`)
 
-### 4. 👥 Workload Bar Chart & หน้าโปรไฟล์สรุปงานรายบุคคล
-- **แผนภูมิแท่ง (Workload Bar Chart):** เปรียบเทียบชั่วโมง `Planned Effort`, ชั่วโมงงานที่เสร็จแล้ว (`Done Effort`), ชั่วโมงงานคงเหลือ (`Remaining`), และ `Actual Effort` ของสมาชิกแต่ละคน
-- **หน้าโปรไฟล์รายบุคคล (`MemberProfileModal`):** คลิกที่ชื่อหรือการ์ดของสมาชิกเพื่อดูสรุปภาพรวมภาระงาน และตารางบันทึกงานรายวันว่า **ใครทำการ์ดใบไหนในวันใดบ้าง วันละกี่ชั่วโมง และรวมทั้งหมดกี่ชั่วโมง**
+### 4. 🌳 PBIs Hierarchy & Smart Test Card Grouping
+- แสดงลำดับชั้นความสัมพันธ์ของงานตั้งแต่ระดับ **PBI / User Story ➜ Task / Bug**
+- **จัดกลุ่ม Test Card ใต้ Task เทสต์อัตโนมัติ:** ตรวจจับชื่องานรันเทสต์อย่างครอบคลุม ทั้ง `Execute Test`, `Dev-Test`, `dev-test`, `QA-Test`, `SIT-Test`, `UAT-Test`, `Testing`, `ทดสอบ`, `เทสระบบ` และนำการ์ดประเภท Test ของ PBI นั้นไปซ้อนไว้ใต้ Task ดังกล่าวเพื่อความเป็นระเบียบ
 
-### 5. 🌳 PBIs Hierarchy & การจัดกลุ่ม `ExecuteTest`
-- แสดงลำดับชั้นความสัมพันธ์ของงานตั้งแต่ระดับ **PBI / User Story ➜ Task / Bug** โดยไม่มีปัญหาการแสดง PBI ซ้ำ
-- **จัดกลุ่ม Test Card ใต้ Task `ExecuteTest`:** นำการ์ดประเภท `Test` มาซ้อนเป็นการ์ดย่อยภายใต้ Task `ExecuteTest` อัตโนมัติ พร้อมปุ่มพับ/กางดูรายการย่อย
+### 5. 🔍 Card Detail Modal
+- คลิกดูรายละเอียดการ์ดงานได้จากทุกหน้าจอ
+- **แสดงข้อมูลครบถ้วน:** แสดง **Description (รายละเอียดงาน)** และ **Acceptance Criteria (เงื่อนไขตรวจรับ)** ที่ถอดรหัส HTML Tag ออกให้อ่านง่าย
+- **Avatar & Initials Fallback:** หากไม่มีรูปโปรไฟล์ จะแสดงไอคอนชื่อย่อของสมาชิก
+- ปิดหน้าต่างได้ง่ายด้วยปุ่มกากบาทมุมบนขวา, คลิกพื้นที่ด้านนอก หรือกดปุ่ม `Esc`
 
 ### 6. 🔀 Pull Requests & Pipelines Tracker
-- ตรวจสอบ Pull Requests ทั้งที่กำลังเปิดอยู่ (`Active`) และที่ `Merge แล้ว (Completed)`
+- ติดตาม Pull Requests ทั้งที่กำลังเปิดอยู่ (`Active`) และที่ `Merge แล้ว (Completed)`
 - แสดงป้ายแจ้งเตือนทั้ง **PR ที่เป็น `DRAFT`** และ **การ์ดงานที่ยังเป็น `DRAFT`**
 - ประเมินสถานะ CI/CD Build Policies และ Pipeline Evaluation อย่างแม่นยำ
-- ระบบตัวกรองตามชื่อคนกด Confirm (`Reviewer`) และผู้เปิด PR (`Author`) ที่รีเซ็ตค่าอัตโนมัติเมื่อสลับแท็บ
 
-### 7. 🤖 AI Sprint Assistant (รองรับ Gemini, Claude, OpenAI และ Custom / Local LLM)
-- ผู้ช่วย AI อัจฉริยะสำหรับถาม-ตอบและวิเคราะห์ข้อมูลใน Sprint ปัจจุบัน
-- **หน้าต่างยืนยันความเป็นส่วนตัว (Privacy Consent Gate):** แจ้งเตือนและให้ผู้ใช้กดยืนยันก่อนเริ่มใช้งานว่าข้อมูลทั้งหมดจัดเก็บแบบ Local บนเบราว์เซอร์ ไม่มีการบันทึกลง Database และจะส่งไปประมวลผลบน Platform ที่ผู้ใช้เลือกเท่านั้น
-- รองรับ **Google Gemini**, **Anthropic Claude**, **OpenAI** และ **Custom Provider / เจ้าเล็กๆ** (เช่น **OpenRouter**, **Groq**, **DeepSeek**, **Mistral**, และ **Ollama Local**)
+### 7. 🤖 AI Sprint Assistant เจาะลึกระดับลึก (Deep Context & Pop Animation)
+- **Pop-in Animation:** หน้าต่าง AI Chat เด้งเปิดขึ้นมาจากมุมล่างขวาด้วยแอนิเมชัน Pop Spring นุ่มนวล
+- **บริบทข้อมูลเจาะลึก (Deep Workspace Context):**
+  - เข้าถึง **Description** และ **Acceptance Criteria** ของการ์ด
+  - ทราบโครงสร้างลำดับชั้น (Parent PBI และ Child Tasks)
+  - วิเคราะห์เปรียบเทียบข้อมูลย้อนหลังข้าม Sprint ได้อย่างแม่นยำ
+  - ข้อมูลชั่วโมงงาน วันเริ่มต้น วันส่งมอบ และสถานะ Overdue
+- **Clickable Card References:** เมื่อ AI เอ่ยถึงการ์ด จะทำเป็นลิงก์ `#<id>` สีฟ้า ที่คลิกเพื่อเปิด Modal ดูการ์ดได้ทันที
+- **Default System Provider:** รองรับการเชื่อมต่อ AI ค่าเริ่มต้นของเซิร์ฟเวอร์โดยผู้ใช้ไม่ต้องกรอก API Key เอง
+- **รองรับ Multi-Provider:** Gemini, Claude, OpenAI, TokenMe, OpenRouter, Groq, DeepSeek และ Ollama Local
+
+### 8. 🛡️ Zero-Trace Privacy & Data Cleanup
+- ข้อมูลทั้งหมดประมวลผลแบบ Local บนเบราว์เซอร์ของผู้ใช้
+- **ล้างข้อมูลหมดจด 100%:** เมื่อกดปุ่ม **"ล้างข้อมูล (Clean Data)"** ในหน้า Login หรือกด **"ออกจากระบบ (Logout)"** ระบบจะสั่ง `localStorage.clear()` และ `sessionStorage.clear()` ทั้งหมด ลบข้อมูล Credentials, Session, ทีมที่เลือก และ API Keys โดยไม่มีค่าใดๆ หลงเหลือค้างในเครื่อง
 
 ---
 
@@ -91,8 +108,9 @@ MeowSprint ออกแบบมาเพื่อแก้ปัญหาคว
 ┌──────────────────────────────┐  ┌──────────────────────────────┐
 │   Browser Local Processing   │  │   Unified API Proxy Handler  │
 │  - CSV Parser & Normalizer   │  │  - Azure DevOps REST v7.1    │
-│  - LocalStorage Session      │  │  - Multi-Team Aggregator     │
-│  - Direct AI Provider Calls  │  │  - MyHora Thai Holidays API  │
+│  - LocalStorage Session      │  │  - Access Code Auth (SHA256) │
+│  - Direct AI Provider Calls  │  │  - Multi-Team Aggregator     │
+│  - Zero-Trace Storage Wipe   │  │  - MyHora Thai Holidays API  │
 └──────────────────────────────┘  └──────────────────────────────┘
 ```
 
@@ -102,37 +120,43 @@ MeowSprint ออกแบบมาเพื่อแก้ปัญหาคว
 
 ```text
 MeowSprint/
-├── api/                          # API Proxy & Serverless Functions
-│   ├── _handler.js               # Core Business Logic, Multi-Team & Azure DevOps REST client
-│   ├── config.js                 # Endpoint: ตรวจสอบ Config
-│   ├── iterations.js             # Endpoint: ข้อมูล Iteration/Sprint และ Area Paths
-│   ├── pull-requests.js          # Endpoint: ข้อมูล PRs, Reviewers & CI Pipeline status
+├── api/                          # Backend API & Serverless Handlers
+│   ├── _handler.js               # Core Business Logic, Azure DevOps Client, Auth & AI Proxy
+│   ├── auth.js                   # Endpoint: ตรวจสอบ Access Code (Plain/SHA-256)
+│   ├── config.js                 # Endpoint: คอนฟิกทั่วไป & สถานะการเปิด/ปิด Access Code
+│   ├── iterations.js             # Endpoint: ข้อมูล Sprints & Area Paths
+│   ├── pull-requests.js          # Endpoint: ข้อมูล Pull Requests & CI Pipelines
 │   ├── sprint-items.js           # Endpoint: ดึง Work Items, Capacity & วันหยุด
-│   ├── teams.js                  # Endpoint: รายชื่อ Teams ในโปรเจกต์
+│   ├── teams.js                  # Endpoint: รายชื่อ Teams
 │   └── [...all].js               # Catch-all Route สำหรับ Serverless
 ├── src/
 │   ├── components/               # React Components
-│   │   ├── LoginView.jsx             # หน้าเข้าใช้งาน (CSV Upload หลัก + ซ่อนฟอร์ม Read-Only PAT)
-│   │   ├── TeamScheduleView.jsx      # ตารางเวลาทีม, เลือกวันหยุด, หักชม.วันผ่านไป/งานเสร็จแล้ว
-│   │   ├── MemberProfileModal.jsx    # หน้าโปรไฟล์สรุปภาระงานและบันทึกชั่วโมงรายวันของแต่ละคน
-│   │   ├── PullRequestsView.jsx      # ติดตาม PRs, สถานะ Draft และ Pipeline Checks
-│   │   ├── SprintCompareView.jsx     # เปรียบเทียบผลงานระหว่าง 2 Sprints
+│   │   ├── LoginView.jsx             # หน้า Login (Access Code, CSV Upload, Read-Only PAT)
+│   │   ├── TeamScheduleView.jsx      # ตารางเวลาทีม, Timeline เส้นต่อเนื่อง, จัดกลุ่ม Dev-Test
+│   │   ├── CardDetailModal.jsx       # Modal รายละเอียดการ์ด (Description, AC, Initials, Link)
+│   │   ├── ConfigModal.jsx           # Modal จัดการวันหยุดพิเศษและชั่วโมงทำงานรายวัน
+│   │   ├── MemberProfileModal.jsx    # หน้าโปรไฟล์สรุปภาระงานและบันทึกเวลาของสมาชิก
+│   │   ├── PullRequestsView.jsx      # ติดตาม PRs, Drafts และ CI Checks
+│   │   ├── SprintCompareView.jsx     # เปรียบเทียบผลงาน 2 Sprints
 │   │   ├── SprintReportView.jsx      # สรุปรายงาน Sprint พร้อมปุ่ม Copy & Print
-│   │   ├── AIChatBot.jsx             # ผู้ช่วย AI (Gemini / Claude / OpenAI / Custom) + Consent Gate
-│   │   └── SlidingTabs.jsx           # แถบ Navigation แท็บแอนิเมชัน
+│   │   ├── AIChatBot.jsx             # ผู้ช่วย AI เจาะลึก (Pop-in, Context ครบ, Token 1024)
+│   │   ├── AnimatedCounter.jsx       # แอนิเมชันนับตัวเลขวิ่ง 60 FPS
+│   │   ├── CustomDropdown.jsx        # ดรอปดาวน์เลือกตัวเลือกแบบคัสตอม
+│   │   ├── TabSkeletonLoader.jsx     # โครงร่างจำลองโหลดหน้าตอนสลับแท็บ
+│   │   └── SlidingTabs.jsx           # แถบสลับแท็บ Navbar วิ่งลื่นไหลด้วย CSS Transition
 │   ├── img/                      # โลโก้ MeowSprint
 │   ├── utils/
-│   │   ├── auth.js                   # จัดการ Session ทั้งโหมด CSV และโหมด Azure DevOps PAT
-│   │   ├── csvParser.js              # ตัวแปลงไฟล์ CSV จาก Azure Boards / MeowSprint
-│   │   └── workItemHelpers.js        # ฟังก์ชันกลางสำหรับสถานะการ์ด, สี UX, และการตรวจสอบข้อมูล
-│   ├── App.jsx                   # คอมโพเนนต์หลัก (Overview, Donut Charts, PBIs, Workload Bar Chart)
-│   ├── index.css                 # Custom Tailwind Styles & Theme Variables
+│   │   ├── auth.js                   # จัดการ Session และการล้างหน่วยความจำปลอดภัย
+│   │   ├── csvParser.js              # แปลงไฟล์ CSV พร้อมดึง Description และ Acceptance Criteria
+│   │   └── workItemHelpers.js        # ฟังก์ชันตรวจจับ Test/Dev-Test, สีสถานะ, ล้าง HTML
+│   ├── App.jsx                   # คอมโพเนนต์หลัก (Overview, PBIs, Workload, Navbar Decoupler)
+│   ├── index.css                 # Custom Tailwind Styles, Pop Animations & Print Rules
 │   └── main.jsx                  # React Entry Point
-├── DESIGN.md                     # เอกสารข้อกำหนดระบบดีไซน์ (Design System Specification)
-├── vercel.json                   # Serverless Rewrites Configuration
-├── tailwind.config.js            # การตั้งค่าโทนสีและฟอนต์
-├── vite.config.js                # การตั้งค่า Vite และ API Middleware Plugin
-└── package.json                  # Dependencies และ Scripts
+├── .env.example                  # ตัวอย่างการกำหนดค่า Environment Variables
+├── package.json                  # Dependencies และ Scripts (v1.0.0-beta.1)
+├── tailwind.config.js            # การตั้งค่าธีม โทนสี และฟอนต์
+├── vite.config.js                # การตั้งค่า Vite และ Hot-sync .env API Middleware
+└── vercel.json                   # การตั้งค่า Deploy Serverless บน Vercel
 ```
 
 ---
@@ -150,7 +174,13 @@ cd MeowSprint
 npm install
 ```
 
-### 2. สั่งรันโปรเจกต์ (Development Mode)
+### 2. กำหนดค่าไฟล์ `.env` (ตัวเลือกเสริมสำหรับโหมด API หรือ Access Code)
+
+```bash
+cp .env.example .env
+```
+
+### 3. รันโปรเจกต์ในโหมด Development
 
 ```bash
 npm run dev
@@ -158,7 +188,7 @@ npm run dev
 
 เปิดเบราว์เซอร์ไปที่ **`http://localhost:5173`**
 
-### 3. Build สำหรับ Production
+### 4. Build สำหรับ Production
 
 ```bash
 npm run build
@@ -167,53 +197,81 @@ npm run preview
 
 ---
 
-## 🔐 การเข้าใช้งาน (CSV Upload & Read-Only Token)
+## ⚙️ การกำหนดค่าสภาพแวดล้อม (.env Configuration)
 
-### วิธีที่ 1: อัปโหลดไฟล์ CSV (แนะนำ — ปลอดภัยสูงสุด)
-1. Export รายการ Work Items จาก **Azure Boards ➜ Queries** เป็นไฟล์ `.csv` (หรือใช้ไฟล์ CSV ที่ Export จาก MeowSprint)
-2. ลากและวางไฟล์ลงในหน้าแรกของ MeowSprint เพื่อดูสรุปผลได้ทันที ข้อมูลทั้งหมดประมวลผลอยู่ในเบราว์เซอร์ของคุณเท่านั้น
+ตัวอย่างการตั้งค่าในไฟล์ `.env`:
 
-### วิธีที่ 2: เชื่อมต่อผ่าน Azure DevOps PAT (Read-Only)
-หากต้องการซิงก์ข้อมูลสดและดูสถานะ Pull Requests:
-1. คลิกปุ่ม **"เชื่อมต่อผ่าน Azure DevOps Token (ขั้นสูง — เฉพาะสิทธิ์ Read เท่านั้น)"** ในหน้าเข้าสู่ระบบ
-2. สร้าง Personal Access Token (PAT) บน Azure DevOps โดยเปิดสิทธิ์เฉพาะ **Read-Only** เท่านั้น:
-   - **Work Items**: `Read`
-   - **Code**: `Read`
-   - **Build**: `Read`
-   - **Project and Team**: `Read`
+```env
+# Azure DevOps Credentials (ใช้สำหรับการดึงข้อมูลสดผ่านเซิร์ฟเวอร์)
+AZURE_DEVOPS_ORG=YourOrg
+AZURE_DEVOPS_PROJECT=YourProject
+AZURE_DEVOPS_PAT=your_azure_personal_access_token
+
+# Access Code สำหรับให้ทีมเข้าใช้งานได้โดยไม่ต้องใส่ PAT
+# เปิดหรือปิดการแสดงช่องใส่ Access Code บนหน้า Login (ค่าเริ่มต้นคือ false: จะซ่อนไว้จนกว่าจะตั้งเป็น true)
+ENABLE_ACCESS_CODE=false
+MEOW_ACCESS_CODE=your_secret_team_code
+# หรือระบุเป็น SHA-256 Hash ของรหัสผ่าน
+MEOW_ACCESS_CODE_HASH=
+
+# ผู้ช่วย AI ประจำระบบ (Default AI Provider)
+AI_PROVIDER=gemini
+AI_API_KEY=your_gemini_or_ai_key
+AI_MODEL=gemini-2.0-flash
+AI_ENDPOINT=
+```
 
 ---
 
-## 🤖 การใช้งาน AI Sprint Assistant
+## 🔐 ช่องทางการเข้าใช้งาน (Access Code, CSV & PAT)
 
-1. คลิกปุ่ม **`AI Chat`** ที่มุมขวาล่างของหน้าจอ
-2. อ่านข้อตกลงความเป็นส่วนตัว (ข้อมูลทั้งหมดทำงานแบบ Local ไม่มีการบันทึกลง Database และจะส่งไปประมวลผลบน Platform ที่คุณเลือกเท่านั้น) แล้วกด **"ยืนยันและเริ่มใช้งาน"**
-3. เลือกผู้ให้บริการ AI ที่ต้องการ:
-   - **Google Gemini API** (เช่น `gemini-2.0-flash`)
-   - **Anthropic Claude API** (เช่น `claude-3-5-sonnet-latest`)
-   - **OpenAI API** (เช่น `gpt-4o-mini`, `gpt-4o`)
-   - **Custom / เจ้าเล็กๆ** (มีปุ่มตั้งค่าด่วนสำหรับ **OpenRouter**, **Groq**, **DeepSeek**, **Mistral**, และ **Ollama Local** หรือกรอก Endpoint URL และ Model ID เองได้)
+### วิธีที่ 1: เข้าใช้งานด้วย Access Code (สะดวกและปลอดภัยสำหรับทีม)
+1. ใส่รหัสผ่านประจำทีมที่หน้าแรก
+2. ระบบจะเข้าสู่แดชบอร์ดของโปรเจกต์ทันที โดยที่สมาชิกไม่ต้องถือ Token ส่วนตัว
+
+### วิธีที่ 2: อัปโหลดไฟล์ CSV (Offline Mode — ปลอดภัย 100%)
+1. Export รายการ Work Items จาก **Azure Boards ➜ Queries** เป็นไฟล์ `.csv`
+2. ลากและวางไฟล์ลงในหน้าแรกของ MeowSprint ข้อมูลทั้งหมดประมวลผลอยู่บนเบราว์เซอร์ของคุณเท่านั้น
+
+### วิธีที่ 3: เชื่อมต่อด้วย Personal Access Token (Read-Only)
+1. คลิกแท็บ **Azure PAT**
+2. ใส่ Organization, Project และ PAT ที่มีสิทธิ์เฉพาะ **Read-Only**
+
+---
+
+## 🤖 การใช้งาน AI Sprint Assistant (Deep Context & Privacy)
+
+1. คลิกปุ่ม **`AI Chat`** ที่มุมขวาล่างของหน้าจอ หน้าต่างแชตจะเด้งเปิดด้วย **Pop-in Animation**
+2. กด **"ยืนยันและเริ่มใช้งาน"** ในหน้าต่างข้อตกลงความเป็นส่วนตัว
+3. สามารถเลือกใช้งาน:
+   - **Default (ค่าเริ่มต้น):** ใช้โมเดล AI ของระบบที่เซิร์ฟเวอร์ตั้งค่าไว้ใน `.env` ทันทีโดยไม่ต้องใส่ Token
+   - **Google Gemini API** (`gemini-2.0-flash`, `gemini-1.5-pro`)
+   - **Anthropic Claude API** (`claude-3-5-sonnet-latest`)
+   - **OpenAI API** (`gpt-4o-mini`, `gpt-4o`)
+   - **Custom / Local:** TokenMe, OpenRouter, Groq, DeepSeek, หรือ Ollama Local
+4. เมื่อ AI ตอบถึงการ์ดใด สามารถคลิกที่รหัส `#12345` เพื่อเปิดดูรายละเอียดการ์ดได้ทันที
 
 ---
 
 ## ☁️ การ Deploy
 
-โปรเจกต์นี้รองรับการ Deploy แบบ Static + Serverless Function ได้ทันที:
+รองรับการ Deploy ทั้งแบบ Static Frontend และ Serverless Functions บน **Vercel**:
 
 ```bash
 vercel
 ```
 
-หรือเชื่อมต่อผ่าน GitHub Repository โดยเลือก Framework Preset เป็น **Vite**
+หรือเชื่อมต่อผ่าน GitHub Repository โดยเลือก Framework Preset เป็น **Vite** และกำหนด Environment Variables ตามที่ระบุใน `.env.example`
 
 ---
 
 ## 🛠️ Tech Stack
 
 - **Framework & Core**: [React 18](https://react.dev/), [Vite 5](https://vitejs.dev/)
-- **Styling**: [Tailwind CSS 3](https://tailwindcss.com/) (อ้างอิงตามข้อกำหนดใน [`DESIGN.md`](./DESIGN.md))
+- **Styling**: [Tailwind CSS 3](https://tailwindcss.com/)
 - **Icons**: [Lucide React](https://lucide.dev/)
-- **APIs**: Azure DevOps REST API (v7.1), MyHora Public Holiday API, Direct Browser AI SDK/Fetch (Gemini, Claude, OpenAI-Compatible)
+- **APIs**: Azure DevOps REST API (v7.1), MyHora Public Holiday API, Direct/Proxy AI Stream SDK
+- **Animation**: CSS Transition / Bezier curves, Animated Counter (60 FPS)
 
 ---
 

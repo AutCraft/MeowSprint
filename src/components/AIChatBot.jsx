@@ -13,11 +13,15 @@ import {
   Settings2,
 } from 'lucide-react';
 import {
+  DONE_STATES,
+  isCodeReviewState,
   getDetailedStateCategory,
   getWorkItemTypeMeta,
   isIncompleteTaskOrBug,
   formatNumber,
+  cleanLatexMath,
 } from '../utils/workItemHelpers.js';
+import CustomDropdown from './CustomDropdown.jsx';
 
 const AI_KEY_STORAGE = 'meowsprint_ai_api_key_v1';
 const AI_PROVIDER_STORAGE = 'meowsprint_ai_provider_v1';
@@ -26,6 +30,13 @@ const AI_ENDPOINT_STORAGE = 'meowsprint_ai_endpoint_v1';
 const AI_CONSENT_STORAGE = 'meowsprint_ai_privacy_consent_v1';
 
 const PROVIDER_PRESETS = {
+  default: {
+    label: 'Default (ค่าเริ่มต้น)',
+    defaultModel: '',
+    defaultEndpoint: '',
+    keyPlaceholder: 'ใช้งานการตั้งค่าเริ่มต้นของระบบ',
+    modelHint: 'ค่าเริ่มต้นของระบบ',
+  },
   gemini: {
     label: 'Google Gemini API',
     defaultModel: 'gemini-2.0-flash',
@@ -94,7 +105,7 @@ const CUSTOM_QUICK_PRESETS = [
  * Supports: ***bold italic***, **bold**, __underline__, *italic*, _italic_, ~~strikethrough~~,
  * `inline code`, ```code blocks```, ### headings, > blockquotes, and bullet/numbered lists.
  */
-function parseDiscordInline(text, keyPrefix = 'in') {
+function parseDiscordInline(text, keyPrefix = 'in', onSelectCard) {
   if (!text) return null;
   const tokenRegex =
     /(\*\*\*[\s\S]+?\*\*\*|\*\*[\s\S]+?\*\*|__[\s\S]+?__|~~[\s\S]+?~~|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_)/g;
@@ -107,28 +118,28 @@ function parseDiscordInline(text, keyPrefix = 'in') {
     if (part.startsWith('***') && part.endsWith('***') && part.length > 6) {
       return (
         <strong key={key} className="font-bold italic text-ink">
-          {parseDiscordInline(part.slice(3, -3), key)}
+          {parseDiscordInline(part.slice(3, -3), key, onSelectCard)}
         </strong>
       );
     }
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={key} className="font-semibold text-ink">
-          {parseDiscordInline(part.slice(2, -2), key)}
+          {parseDiscordInline(part.slice(2, -2), key, onSelectCard)}
         </strong>
       );
     }
     if (part.startsWith('__') && part.endsWith('__') && part.length > 4) {
       return (
         <span key={key} className="underline underline-offset-2">
-          {parseDiscordInline(part.slice(2, -2), key)}
+          {parseDiscordInline(part.slice(2, -2), key, onSelectCard)}
         </span>
       );
     }
     if (part.startsWith('~~') && part.endsWith('~~') && part.length > 4) {
       return (
         <del key={key} className="line-through opacity-75">
-          {parseDiscordInline(part.slice(2, -2), key)}
+          {parseDiscordInline(part.slice(2, -2), key, onSelectCard)}
         </del>
       );
     }
@@ -149,22 +160,52 @@ function parseDiscordInline(text, keyPrefix = 'in') {
     ) {
       return (
         <em key={key} className="italic">
-          {parseDiscordInline(part.slice(1, -1), key)}
+          {parseDiscordInline(part.slice(1, -1), key, onSelectCard)}
         </em>
       );
     }
+
+    // Plain text: detect #<cardId> mentions and render as blue underlined clickable link
+    const cardTokens = part.split(/(#\d+)/g);
+    if (cardTokens.length > 1) {
+      return cardTokens.map((chunk, cIdx) => {
+        const m = chunk.match(/^#(\d+)$/);
+        if (m) {
+          const cardId = Number(m[1]);
+          return (
+            <button
+              key={`${key}-cid-${cIdx}`}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onSelectCard) {
+                  onSelectCard(cardId);
+                }
+              }}
+              title={`คลิกเพื่อดูรายละเอียดการ์ด #${cardId}`}
+              className="text-link underline hover:text-link-deep font-mono font-medium inline cursor-pointer select-text mx-0.5"
+            >
+              #{cardId}
+            </button>
+          );
+        }
+        return chunk;
+      });
+    }
+
     return part;
   });
 }
 
-function DiscordMarkdownMessage({ text, isUser = false }) {
+function DiscordMarkdownMessage({ text, isUser = false, onSelectCard }) {
   if (!text) return null;
+  const cleanText = cleanLatexMath(text);
   if (isUser) {
-    return <span className="whitespace-pre-wrap break-words">{text}</span>;
+    return <span className="whitespace-pre-wrap break-words">{cleanText}</span>;
   }
 
   // Split by fenced code blocks ```lang ... ```
-  const blocks = String(text).split(/(```[\s\S]*?```)/g);
+  const blocks = String(cleanText).split(/(```[\s\S]*?```)/g);
 
   return (
     <div className="space-y-1.5 leading-relaxed break-words">
@@ -217,7 +258,7 @@ function DiscordMarkdownMessage({ text, isUser = false }) {
                         : 'text-caption uppercase tracking-wide text-body'
                     }`}
                   >
-                    {parseDiscordInline(hText, `h-${bIdx}-${lIdx}`)}
+                    {parseDiscordInline(hText, `h-${bIdx}-${lIdx}`, onSelectCard)}
                   </div>
                 );
               }
@@ -230,7 +271,7 @@ function DiscordMarkdownMessage({ text, isUser = false }) {
                     key={`ln-${lIdx}`}
                     className="pl-2.5 border-l-2 border-link/60 text-body italic"
                   >
-                    {parseDiscordInline(quoteText, `q-${bIdx}-${lIdx}`)}
+                    {parseDiscordInline(quoteText, `q-${bIdx}-${lIdx}`, onSelectCard)}
                   </div>
                 );
               }
@@ -249,7 +290,7 @@ function DiscordMarkdownMessage({ text, isUser = false }) {
                       •
                     </span>
                     <span className="flex-1 min-w-0">
-                      {parseDiscordInline(ulMatch[3], `ul-${bIdx}-${lIdx}`)}
+                      {parseDiscordInline(ulMatch[3], `ul-${bIdx}-${lIdx}`, onSelectCard)}
                     </span>
                   </div>
                 );
@@ -269,7 +310,7 @@ function DiscordMarkdownMessage({ text, isUser = false }) {
                       {olMatch[2]}
                     </span>
                     <span className="flex-1 min-w-0">
-                      {parseDiscordInline(olMatch[3], `ol-${bIdx}-${lIdx}`)}
+                      {parseDiscordInline(olMatch[3], `ol-${bIdx}-${lIdx}`, onSelectCard)}
                     </span>
                   </div>
                 );
@@ -277,7 +318,7 @@ function DiscordMarkdownMessage({ text, isUser = false }) {
 
               return (
                 <div key={`ln-${lIdx}`}>
-                  {parseDiscordInline(line, `p-${bIdx}-${lIdx}`)}
+                  {parseDiscordInline(line, `p-${bIdx}-${lIdx}`, onSelectCard)}
                 </div>
               );
             })}
@@ -292,10 +333,15 @@ export default function AIChatBot({
   config,
   project: propProject,
   selectedTeams = [],
+  allTeams = [],
   iteration,
+  allIterations = [],
   iterationName: propIterationName,
   items = [],
+  allSprintItems = [],
   analytics,
+  capacities = [],
+  onSelectCard,
 }) {
   const project = propProject || config?.project || 'Project';
   const iterationName =
@@ -307,8 +353,10 @@ export default function AIChatBot({
   );
   const [showKeyConfig, setShowKeyConfig] = useState(false);
 
+  const [serverAiConfig, setServerAiConfig] = useState(() => config?.aiConfig || null);
+
   const [provider, setProvider] = useState(
-    () => localStorage.getItem(AI_PROVIDER_STORAGE) || 'gemini'
+    () => localStorage.getItem(AI_PROVIDER_STORAGE) || 'default'
   );
   const [apiKey, setApiKey] = useState(
     () => localStorage.getItem(AI_KEY_STORAGE) || ''
@@ -316,18 +364,52 @@ export default function AIChatBot({
   const [customModel, setCustomModel] = useState(
     () =>
       localStorage.getItem(AI_MODEL_STORAGE) ||
-      PROVIDER_PRESETS[localStorage.getItem(AI_PROVIDER_STORAGE) || 'gemini']
+      PROVIDER_PRESETS[localStorage.getItem(AI_PROVIDER_STORAGE) || 'default']
         ?.defaultModel ||
-      'gemini-2.0-flash'
+      ''
   );
   const [customEndpoint, setCustomEndpoint] = useState(
     () =>
       localStorage.getItem(AI_ENDPOINT_STORAGE) ||
-      PROVIDER_PRESETS[localStorage.getItem(AI_PROVIDER_STORAGE) || 'gemini']
+      PROVIDER_PRESETS[localStorage.getItem(AI_PROVIDER_STORAGE) || 'default']
         ?.defaultEndpoint ||
       ''
   );
   const [showKey, setShowKey] = useState(false);
+
+  // Fetch server AI configuration on mount to support Default system provider
+  useEffect(() => {
+    let active = true;
+    fetch('/api/ai-config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((cfg) => {
+        if (!active || !cfg) return;
+        setServerAiConfig(cfg);
+
+        // If user hasn't explicitly customized provider in localStorage, default to 'default'
+        const storedProvider = localStorage.getItem(AI_PROVIDER_STORAGE);
+        if (!storedProvider) {
+          setProvider('default');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const providerOptions = useMemo(() => {
+    return [
+      { value: 'default', label: 'Default (ค่าเริ่มต้น)' },
+      { value: 'gemini', label: 'Google Gemini API' },
+      { value: 'claude', label: 'Anthropic Claude API' },
+      { value: 'openai', label: 'OpenAI API (GPT-4o / o3-mini)' },
+      {
+        value: 'custom',
+        label: 'Custom / เจ้าอื่นๆ (TokenMe, OpenRouter, Groq, DeepSeek, Ollama)',
+      },
+    ];
+  }, []);
 
   const [messages, setMessages] = useState([
     {
@@ -347,9 +429,14 @@ export default function AIChatBot({
 
   const handleProviderChange = (newProvider) => {
     setProvider(newProvider);
-    const preset = PROVIDER_PRESETS[newProvider] || PROVIDER_PRESETS.gemini;
-    setCustomModel(preset.defaultModel);
-    setCustomEndpoint(preset.defaultEndpoint);
+    if (newProvider === 'default') {
+      setCustomModel(serverAiConfig?.defaultModel || '');
+      setCustomEndpoint(serverAiConfig?.defaultEndpoint || '');
+    } else {
+      const preset = PROVIDER_PRESETS[newProvider] || PROVIDER_PRESETS.gemini;
+      setCustomModel(preset.defaultModel);
+      setCustomEndpoint(preset.defaultEndpoint);
+    }
   };
 
   const handleAcceptConsent = () => {
@@ -373,6 +460,11 @@ export default function AIChatBot({
 
   const handleSaveKey = (e) => {
     e.preventDefault();
+    if (provider === 'default') {
+      localStorage.setItem(AI_PROVIDER_STORAGE, 'default');
+      setShowKeyConfig(false);
+      return;
+    }
     const cleanKey = apiKey.trim();
     const cleanModel =
       customModel.trim() ||
@@ -411,13 +503,33 @@ export default function AIChatBot({
     }
   };
 
-  // Build concise Sprint Context for the AI
+  // Build comprehensive Workspace & Sprint Context for the AI
   const sprintContextText = useMemo(() => {
     const teamStr =
       selectedTeams.length > 0 ? selectedTeams.join(', ') : 'All Teams';
-    const incompleteItems = items.filter(isIncompleteTaskOrBug);
-    const overdueItems = items.filter((i) => i.delayStatus === 'overdue');
-    const reviewItems = items.filter(
+    const allTeamNames = (allTeams.length > 0 ? allTeams : [{ name: teamStr }])
+      .map((t) => t.name || t)
+      .join(', ');
+
+    const allIterSummaries = (allIterations.length > 0 ? allIterations : [iteration])
+      .filter(Boolean)
+      .map(
+        (it) =>
+          `- ${it.name} (${it.startDate ? it.startDate.slice(0, 10) : ''} ถึง ${it.finishDate ? it.finishDate.slice(0, 10) : ''}) [${it.timeframe || 'sprint'}] Path: ${it.path}`
+      )
+      .join('\n');
+
+    // Combine current items + allSprintItems without duplicates
+    const itemMap = new Map();
+    for (const it of [...items, ...(allSprintItems || [])]) {
+      if (it?.id) itemMap.set(Number(it.id), it);
+    }
+    const combinedItems = Array.from(itemMap.values());
+
+    const currentItems = items.length > 0 ? items : combinedItems;
+    const incompleteItems = currentItems.filter(isIncompleteTaskOrBug);
+    const overdueItems = currentItems.filter((i) => i.delayStatus === 'overdue');
+    const reviewItems = currentItems.filter(
       (i) => getDetailedStateCategory(i.state) === 'review'
     );
 
@@ -428,27 +540,157 @@ export default function AIChatBot({
       )
       .join('\n');
 
-    const cardSampleLines = items
-      .slice(0, 60)
-      .map(
-        (c) =>
-          `#${c.id} [${getWorkItemTypeMeta(c.type).shortLabel}] ${c.title} | สถานะ: ${c.state} | เจ้าของ: ${c.assignedTo?.name || 'Unassigned'} | Planned: ${c.plannedEffort || 0}h`
-      )
+    // Capacities & Team daily hours
+    const capacityLines = (capacities || [])
+      .map((cap) => {
+        const memberName = cap.teamMember?.displayName || cap.name || 'Member';
+        const daysOff = Array.isArray(cap.daysOff) ? cap.daysOff.length : 0;
+        const totalHours = Array.isArray(cap.activities)
+          ? cap.activities.reduce((acc, a) => acc + (a.capacityPerDay || 0), 0)
+          : cap.capacityPerDay || 0;
+        return `- ${memberName}: ${totalHours}h/วัน (วันหยุดลาในรอบนี้ ${daysOff} วัน)`;
+      })
       .join('\n');
 
+    // Group all items by sprint / iteration for complete cross-sprint intelligence (older, current, future)
+    const itemsBySprint = new Map();
+    for (const it of combinedItems) {
+      const sPath = it.iterationPath || '';
+      const sName = sPath ? sPath.split('\\').pop() : 'Unassigned Sprint';
+      if (!itemsBySprint.has(sName)) {
+        itemsBySprint.set(sName, { name: sName, path: sPath, items: [] });
+      }
+      itemsBySprint.get(sName).items.push(it);
+    }
+
+    const allSprintBreakdownLines = Array.from(itemsBySprint.values())
+      .map((grp) => {
+        const total = grp.items.length;
+        const done = grp.items.filter((i) => DONE_STATES.has(i.state)).length;
+        const active = grp.items.filter(
+          (i) =>
+            !DONE_STATES.has(i.state) &&
+            (i.state === 'Active' ||
+              i.state === 'In Progress' ||
+              isCodeReviewState(i.state))
+        ).length;
+        const todo = Math.max(0, total - done - active);
+        const planned = grp.items.reduce(
+          (acc, i) => acc + (i.plannedEffort || 0),
+          0
+        );
+        const actual = grp.items.reduce(
+          (acc, i) => acc + (i.actualEffort || 0),
+          0
+        );
+        const isCur =
+          grp.name === iterationName ? ' [★ Sprint ปัจจุบันที่เลือกดู]' : '';
+        return `- ${grp.name}${isCur}: รวม ${total} ใบ (เสร็จ ${done}, กำลังทำ ${active}, รอทำ ${todo}) · แผนรวม ${formatNumber(planned)}h / ทำจริง ${formatNumber(actual)}h`;
+      })
+      .join('\n');
+
+    // Build Parent-Child map
+    const childMap = new Map();
+    for (const it of combinedItems) {
+      if (it.parentId) {
+        const pId = Number(it.parentId);
+        if (!childMap.has(pId)) childMap.set(pId, []);
+        childMap.get(pId).push(Number(it.id));
+      }
+    }
+
+    // Sort cards: prioritize current sprint first, then active/delayed/review, then descending ID
+    const sortedCards = [...combinedItems].sort((a, b) => {
+      const aCur = a.iterationPath?.includes(iterationName) ? 1 : 0;
+      const bCur = b.iterationPath?.includes(iterationName) ? 1 : 0;
+      if (aCur !== bCur) return bCur - aCur;
+      const aDone = DONE_STATES.has(a.state) ? 0 : 1;
+      const bDone = DONE_STATES.has(b.state) ? 0 : 1;
+      if (aDone !== bDone) return bDone - aDone;
+      return (b.id || 0) - (a.id || 0);
+    });
+
+    // Deep detailed card cards including Description, Acceptance Criteria, Parent/Child hierarchy, and dates
+    const cardDetailBlocks = sortedCards.slice(0, 400).map((c) => {
+      const isCurrentSprintCard = c.iterationPath?.includes(iterationName);
+      const typeMeta = getWorkItemTypeMeta(c.type);
+      const owner = c.assignedTo?.name || 'Unassigned';
+      const iterShort = c.iterationPath ? c.iterationPath.split('\\').pop() : iterationName;
+      const areaShort = c.areaPath ? c.areaPath.split('\\').pop() : '';
+      const prInfo = c.hasPr ? `[PR:${c.prCount || 1}]` : '';
+      const delayInfo = c.delayStatus === 'overdue' ? `[Overdue ${c.delayDays || 0}d]` : '';
+
+      const parentItem = c.parentId ? itemMap.get(Number(c.parentId)) : null;
+      const parentStr = c.parentId
+        ? `Parent: #${c.parentId}${parentItem?.title ? ` (${parentItem.title})` : ''}`
+        : '';
+      const childIds = childMap.get(Number(c.id)) || [];
+      const childrenStr = childIds.length > 0 ? `Children: [${childIds.map(cid => `#${cid}`).join(', ')}]` : '';
+
+      const dates = [];
+      if (c.startDate || c.rawStartDate) dates.push(`Start: ${(c.startDate || c.rawStartDate).slice(0, 10)}`);
+      if (c.dueDate || c.finishDate || c.rawFinishDate) dates.push(`Due: ${(c.dueDate || c.finishDate || c.rawFinishDate).slice(0, 10)}`);
+      if (c.closedDate) dates.push(`Closed: ${c.closedDate.slice(0, 10)}`);
+      const dateStr = dates.length > 0 ? `Dates: ${dates.join(', ')}` : '';
+
+      const tagsStr = Array.isArray(c.tags) && c.tags.length > 0 ? `Tags: ${c.tags.join(', ')}` : '';
+      const extraMeta = [];
+      if (c.priority) extraMeta.push(`Priority: ${c.priority}`);
+      if (c.severity) extraMeta.push(`Severity: ${c.severity}`);
+      if (c.activity) extraMeta.push(`Activity: ${c.activity}`);
+      if (c.testResult) extraMeta.push(`TestResult: ${c.testResult}`);
+      const extraMetaStr = extraMeta.join(' | ');
+
+      const header = `### #${c.id} [${typeMeta.label || c.type}] ${c.title}`;
+      const metaLine = [
+        `State: ${c.state}${prInfo ? ` ${prInfo}` : ''}${delayInfo ? ` ${delayInfo}` : ''}`,
+        `Assignee: ${owner}`,
+        `Sprint: ${iterShort}${areaShort ? ` | Team: ${areaShort}` : ''}`,
+        `Effort: Plan ${formatNumber(c.plannedEffort || 0)}h / Act ${formatNumber(c.actualEffort || 0)}h / Rem ${formatNumber(c.remainingWork || 0)}h`,
+        parentStr,
+        childrenStr,
+        dateStr,
+        tagsStr,
+        extraMetaStr,
+      ].filter(Boolean).join(' | ');
+
+      let details = '';
+      if (isCurrentSprintCard) {
+        if (c.description) {
+          const cleanDesc = c.description.length > 400 ? c.description.slice(0, 400) + '...' : c.description;
+          details += `\nDescription: ${cleanDesc}`;
+        }
+        if (c.acceptanceCriteria) {
+          const cleanAc = c.acceptanceCriteria.length > 300 ? c.acceptanceCriteria.slice(0, 300) + '...' : c.acceptanceCriteria;
+          details += `\nAcceptance Criteria: ${cleanAc}`;
+        }
+      }
+
+      return `${header}\n${metaLine}${details}`;
+    }).join('\n\n');
+
     return [
-      `Project: ${project} | Team(s): ${teamStr} | Sprint: ${iterationName}`,
-      `Total Cards: ${analytics?.total || 0} (Done: ${analytics?.doneCount || 0} [${analytics?.completionRate || 0}%], Active: ${analytics?.activeCount || 0}, To Do: ${analytics?.todoCount || 0})`,
+      `=== ข้อมูลภาพรวม Workspace & โปรเจกต์ ===`,
+      `Project: ${project}`,
+      `ทุกทีมในโปรเจกต์: ${allTeamNames}`,
+      `ทีมที่เลือกดูขณะนี้: ${teamStr}`,
+      `Sprint ที่เลือกดูขณะนี้: ${iterationName} (${currentItems.length} cards)`,
+      `รายการ Sprint/Iterations ทั้งหมดในโปรเจกต์:\n${allIterSummaries || 'ไม่มีข้อมูล Iterations เพิ่มเติม'}`,
+      `=== สรุปผลงานและสถานะของทุก Sprint ในโปรเจกต์ (ทั้งเก่า ปัจจุบัน และอนาคต) ===\n${allSprintBreakdownLines || 'ไม่มีข้อมูลสรุปราย Sprint'}`,
+      `=== สรุป Sprint ปัจจุบัน (${iterationName}) ===`,
+      `Total Cards: ${analytics?.total || currentItems.length} (Done: ${analytics?.doneCount || 0} [${analytics?.completionRate || 0}%], Active: ${analytics?.activeCount || 0}, To Do: ${analytics?.todoCount || 0})`,
       `Effort: Planned ${formatNumber(analytics?.plannedEffort || 0)}h, Actual ${formatNumber(analytics?.actualEffort || 0)}h, Remaining ${formatNumber(analytics?.remainingWork || 0)}h`,
-      `Overdue Cards (ไม่รวม Test & Review): ${overdueItems.length} ใบ`,
-      `Review Cards: ${reviewItems.length} ใบ`,
+      `Overdue Cards (ล่าช้า): ${overdueItems.length} ใบ (${overdueItems.map(o => `#${o.id}`).join(', ')})`,
+      `Review Cards (รอรีวิว/รอเปิด PR): ${reviewItems.length} ใบ (${reviewItems.map(r => `#${r.id}`).join(', ')})`,
       `Incomplete Task/Bug Cards (ข้อมูลไม่ครบ): ${incompleteItems.length} ใบ`,
-      `Team Members Workload:\n${assigneeLines}`,
-      `Cards in Sprint (up to 60 items):\n${cardSampleLines}`,
+      `=== ภาระงานสมาชิกในทีม (Team Workload) ===\n${assigneeLines || 'ไม่มีข้อมูลสมาชิก'}`,
+      `=== ข้อมูล Capacity และวันหยุดของสมาชิก (Capacities & Days Off) ===\n${capacityLines || 'ไม่มีข้อมูล Capacity'}`,
+      `=== รายละเอียดการ์ดและ Work Items ทั้งหมด (${combinedItems.length} ใบ พร้อม Description, AC, Hierarchy, Effort, Dates) ===\n\n${cardDetailBlocks || 'ไม่มีการ์ด'}`,
     ].join('\n\n');
-  }, [project, selectedTeams, iterationName, items, analytics]);
+  }, [project, selectedTeams, allTeams, iterationName, iteration, allIterations, items, allSprintItems, analytics, capacities]);
 
   const isConfigured = useMemo(() => {
+    if (provider === 'default') return true;
     if (apiKey.trim()) return true;
     if (
       provider === 'custom' &&
@@ -461,41 +703,55 @@ export default function AIChatBot({
   }, [apiKey, provider, customEndpoint]);
 
   const askAiApi = async (userPrompt) => {
+    const isDefault = provider === 'default';
     const cleanKey = apiKey.trim();
-    const activeModel =
-      customModel.trim() ||
-      PROVIDER_PRESETS[provider]?.defaultModel ||
-      'gpt-4o-mini';
-    let activeEndpoint =
-      customEndpoint.trim() ||
-      PROVIDER_PRESETS[provider]?.defaultEndpoint ||
-      '';
+    const activeModel = isDefault
+      ? ''
+      : customModel.trim() ||
+        PROVIDER_PRESETS[provider]?.defaultModel ||
+        'gpt-4o-mini';
+    let activeEndpoint = isDefault
+      ? ''
+      : customEndpoint.trim() ||
+        PROVIDER_PRESETS[provider]?.defaultEndpoint ||
+        '';
 
     if (!isConfigured) {
       setShowKeyConfig(true);
       return 'กรุณาตั้งค่า API Token ที่ปุ่ม "ตั้งค่า AI" ด้านบนก่อนเริ่มถาม-ตอบครับ';
     }
 
-    const systemInstruction = `คุณคือผู้ช่วย AI อัจฉริยะประจำระบบ MeowSprint ตอบคำถามเป็นภาษาไทยที่กระชับ ชัดเจน อ่านง่าย โดยอ้างอิงจากข้อมูล Sprint ปัจจุบันต่อไปนี้:\n\n${sprintContextText}`;
+    const systemInstruction = `คุณคือผู้ช่วย AI อัจฉริยะประจำระบบ MeowSprint มีข้อมูลโปรเจกต์และ Work Items ครบถ้วนระดับลึก (รวมถึงรายละเอียด Description, Acceptance Criteria, ลำดับชั้น PBI และ Child Tasks, สถานะ PR, วันที่เริ่ม-ส่งมอบ, ชั่วโมงงาน และข้อมูลข้าม Sprint ทุกทีม)
+
+แนวทางในการตอบคำถาม:
+1. ตอบคำถาม วิเคราะห์ วางแผน สรุปสถานะ และให้คำแนะนำเกี่ยวกับงานในโปรเจกต์ได้อย่างแม่นยำและครบถ้วน
+2. เมื่อผู้ใช้ถามถึงรายละเอียดการ์ด, เงื่อนไขการตรวจรับ (Acceptance Criteria), สิ่งที่ต้องทำ หรือคำอธิบายงาน (Description) ให้อธิบายเนื้อหาอย่างละเอียด ชัดเจน ตรงประเด็น
+3. เมื่อพูดถึงหรืออ้างอิงการ์ด ให้เขียน #<id> เสมอ เช่น #12345 เพื่อให้ผู้ใช้สามารถคลิกดูรายละเอียดการ์ดได้ทันที
+4. ตอบเป็นภาษาไทยที่สุภาพ เป็นมืออาชีพ กระชับ ชัดเจน จัดรูปแบบด้วยหัวข้อและข้อความ Markdown ให้อ่านง่าย
+
+ข้อมูลโปรเจกต์และ Work Items ทั้งหมด:
+
+${sprintContextText}`;
     const recentHistory = messages.slice(-6).map((m) => ({
       role: m.role === 'assistant' ? 'assistant' : 'user',
       text: m.text,
     }));
 
     const isLocalhostTarget =
-      activeEndpoint.includes('localhost') ||
-      activeEndpoint.includes('127.0.0.1');
+      !isDefault &&
+      (activeEndpoint.includes('localhost') ||
+        activeEndpoint.includes('127.0.0.1'));
 
-    // 1. Try Stateless Local/Serverless Proxy first (bypasses Browser CORS blocks for TokenMe, Claude, DeepSeek, Custom endpoints; stores nothing)
+    // 1. Try Stateless Local/Serverless Proxy first
     if (!isLocalhostTarget) {
       try {
         const proxyRes = await fetch('/api/ai-chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            provider,
+            provider: isDefault ? 'default' : provider,
             endpoint: activeEndpoint,
-            apiKey: cleanKey,
+            apiKey: isDefault ? '' : cleanKey,
             model: activeModel,
             systemInstruction,
             messages: recentHistory,
@@ -510,7 +766,6 @@ export default function AIChatBot({
           throw new Error(proxyData.error);
         }
       } catch (proxyErr) {
-        // If proxy returned a specific API error message from upstream, surface it directly
         if (
           proxyErr.message &&
           !proxyErr.message.includes('Failed to fetch') &&
@@ -518,11 +773,15 @@ export default function AIChatBot({
         ) {
           throw proxyErr;
         }
+        if (isDefault) {
+          throw proxyErr;
+        }
         // Otherwise fall back to direct browser fetch below
       }
     }
 
     // 2. Direct Browser Fetch Fallback (used for Localhost Ollama or if running static without proxy)
+    const browserKey = cleanKey;
     if (provider === 'claude') {
       const endpoint =
         activeEndpoint || 'https://api.anthropic.com/v1/messages';
@@ -530,7 +789,7 @@ export default function AIChatBot({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-api-key': cleanKey,
+          'x-api-key': browserKey,
           'anthropic-version': '2023-06-01',
           'anthropic-dangerous-direct-browser-access': 'true',
         },
@@ -570,8 +829,8 @@ export default function AIChatBot({
       const headers = {
         'Content-Type': 'application/json',
       };
-      if (cleanKey) {
-        headers.Authorization = `Bearer ${cleanKey}`;
+      if (browserKey) {
+        headers.Authorization = `Bearer ${browserKey}`;
       }
 
       const isGemma = activeModel.toLowerCase().includes('gemma');
@@ -624,7 +883,39 @@ export default function AIChatBot({
     ).replace(/\/$/, '');
     const url = `${baseUrl}/models/${encodeURIComponent(
       geminiModel
-    )}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+    )}:generateContent?key=${encodeURIComponent(browserKey || cleanKey)}`;
+
+    // Sanitize contents for Gemini multiturn conversation rules:
+    // 1) Must start with 'user' role
+    // 2) Must alternate roles (cannot have adjacent turns of same role)
+    const rawTurns = recentHistory.map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.text }],
+    }));
+    rawTurns.push({
+      role: 'user',
+      parts: [{ text: userPrompt }],
+    });
+
+    while (rawTurns.length > 0 && rawTurns[0].role === 'model') {
+      rawTurns.shift();
+    }
+
+    const sanitizedContents = [];
+    for (const turn of rawTurns) {
+      if (
+        sanitizedContents.length > 0 &&
+        sanitizedContents[sanitizedContents.length - 1].role === turn.role
+      ) {
+        sanitizedContents[sanitizedContents.length - 1].parts[0].text +=
+          `\n\n${turn.parts[0].text}`;
+      } else {
+        sanitizedContents.push(turn);
+      }
+    }
+    if (sanitizedContents.length === 0) {
+      sanitizedContents.push({ role: 'user', parts: [{ text: userPrompt }] });
+    }
 
     const res = await fetch(url, {
       method: 'POST',
@@ -633,16 +924,7 @@ export default function AIChatBot({
         systemInstruction: {
           parts: [{ text: systemInstruction }],
         },
-        contents: [
-          ...recentHistory.map((m) => ({
-            role: m.role === 'assistant' ? 'model' : 'user',
-            parts: [{ text: m.text }],
-          })),
-          {
-            role: 'user',
-            parts: [{ text: userPrompt }],
-          },
-        ],
+        contents: sanitizedContents,
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -682,11 +964,15 @@ export default function AIChatBot({
   };
 
   const providerBadgeName = useMemo(() => {
+    if (provider === 'default') {
+      const model = serverAiConfig?.defaultModel || customModel || '';
+      return model ? `Default (${model})` : 'Default';
+    }
     if (provider === 'claude') return `Claude (${customModel || '3.5'})`;
     if (provider === 'openai') return `OpenAI (${customModel || 'gpt-4o-mini'})`;
     if (provider === 'custom') return `Custom (${customModel || 'Model'})`;
     return `Gemini (${customModel || '2.0-flash'})`;
-  }, [provider, customModel]);
+  }, [provider, customModel, serverAiConfig]);
 
   return (
     <>
@@ -695,15 +981,15 @@ export default function AIChatBot({
         type="button"
         onClick={() => setIsOpen((v) => !v)}
         title="MeowSprint AI Chatbot (ถาม-ตอบข้อมูล Sprint ด้วย AI)"
-        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 h-11 sm:h-12 px-4 rounded-pill bg-primary text-on-primary hover:bg-ink/90 shadow-level-4 border border-white/10 inline-flex items-center gap-2 transition-all hover:scale-105 active:scale-95 print:hidden"
+        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 h-11 sm:h-12 px-4 rounded-pill bg-primary text-on-primary hover:bg-ink/90 shadow-level-4 border border-white/10 inline-flex items-center gap-2 transition-all hover:scale-105 active:scale-95 print:hidden group"
       >
-        <Sparkles className="w-4 h-4 text-cyan shrink-0" />
+        <Sparkles className="w-4 h-4 text-cyan shrink-0 transition-transform group-hover:rotate-12" />
         <span className="text-caption-mono font-semibold">AI Chat</span>
       </button>
 
-      {/* AI Chat Drawer / Window */}
+      {/* AI Chat Drawer / Window with Pop Animation */}
       {isOpen && (
-        <div className="fixed bottom-18 sm:bottom-20 right-3 sm:right-6 z-50 w-[calc(100vw-1.5rem)] sm:w-[430px] max-h-[82vh] bg-canvas text-ink rounded-lg shadow-level-5 border border-hairline flex flex-col overflow-hidden print:hidden">
+        <div className="fixed bottom-18 sm:bottom-20 right-3 sm:right-6 z-50 w-[calc(100vw-1.5rem)] sm:w-[450px] max-h-[82vh] bg-canvas text-ink rounded-lg shadow-level-5 border border-hairline flex flex-col overflow-hidden animate-chat-pop print:hidden">
           {/* Header */}
           <div className="p-3.5 sm:p-4 bg-primary text-on-primary flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -822,101 +1108,117 @@ export default function AIChatBot({
 
                   {/* Provider Selector */}
                   <div>
-                    <select
+                    <CustomDropdown
                       value={provider}
-                      onChange={(e) => handleProviderChange(e.target.value)}
-                      className="w-full h-8 px-2.5 rounded-sm bg-canvas border border-hairline text-ink font-mono text-caption focus:border-ink focus:outline-none"
-                    >
-                      <option value="gemini">Google Gemini API</option>
-                      <option value="claude">Anthropic Claude API</option>
-                      <option value="openai">OpenAI API (GPT-4o / o3-mini)</option>
-                      <option value="custom">
-                        Custom / เจ้าอื่นๆ (TokenMe, OpenRouter, Groq, DeepSeek, Ollama)
-                      </option>
-                    </select>
-                  </div>
-
-                  {/* Quick Presets for Custom / Smaller Providers */}
-                  {provider === 'custom' && (
-                    <div className="space-y-1">
-                      <div className="text-[10px] font-mono text-mute">
-                        เลือกตั้งค่าด่วนสำหรับผู้ให้บริการรายย่อย / Local:
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {CUSTOM_QUICK_PRESETS.map((preset) => (
-                          <button
-                            key={preset.name}
-                            type="button"
-                            onClick={() => {
-                              setCustomEndpoint(preset.endpoint);
-                              setCustomModel(preset.model);
-                            }}
-                            className="px-2 py-0.5 rounded-xs bg-canvas hover:bg-link-bg-soft border border-hairline text-[10px] font-mono text-ink"
-                          >
-                            {preset.name}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Custom Endpoint URL */}
-                  {provider === 'custom' && (
-                    <div>
-                      <label className="block text-[10px] font-mono text-mute mb-1">
-                        API Endpoint URL (OpenAI-Compatible Chat Completions)
-                      </label>
-                      <input
-                        type="text"
-                        value={customEndpoint}
-                        onChange={(e) => setCustomEndpoint(e.target.value)}
-                        placeholder="https://api.tokenme.limited/api/v1/chat/completions"
-                        className="w-full h-8 px-2.5 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none font-mono text-[11px]"
-                      />
-                    </div>
-                  )}
-
-                  {/* Model Name Input */}
-                  <div>
-                    <label className="block text-[10px] font-mono text-mute mb-1">
-                      ชื่อโมเดล (Model ID) —{' '}
-                      <span>{PROVIDER_PRESETS[provider]?.modelHint}</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={customModel}
-                      onChange={(e) => setCustomModel(e.target.value)}
-                      placeholder={PROVIDER_PRESETS[provider]?.defaultModel}
-                      className="w-full h-8 px-2.5 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none font-mono text-caption"
+                      onChange={(val) => handleProviderChange(val)}
+                      options={providerOptions}
+                      className="w-full"
                     />
                   </div>
 
-                  {/* API Token Input */}
-                  <div>
-                    <label className="block text-[10px] font-mono text-mute mb-1">
-                      API Token (เก็บในเบราว์เซอร์ของคุณเท่านั้น)
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showKey ? 'text' : 'password'}
-                        value={apiKey}
-                        onChange={(e) => setApiKey(e.target.value)}
-                        placeholder={PROVIDER_PRESETS[provider]?.keyPlaceholder}
-                        className="w-full h-8 pl-2.5 pr-9 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none font-mono text-caption"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowKey((v) => !v)}
-                        className="absolute right-2.5 top-2 text-mute hover:text-ink"
-                      >
-                        {showKey ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
+                  {provider === 'default' ? (
+                    <div className="p-3 rounded-sm bg-canvas border border-hairline space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-caption font-semibold text-ink">
+                        <Sparkles className="w-3.5 h-3.5 text-cyan" />
+                        <span>ใช้งานผู้ช่วย AI ค่าเริ่มต้น (Default)</span>
+                      </div>
+                      <p className="text-[11px] text-body leading-relaxed">
+                        เปิดใช้งานโมเดลเริ่มต้นของระบบ พร้อมตอบคำถามทันทีโดยไม่ต้องกำหนดค่าหรือกรอก Token เพิ่มเติม
+                        {serverAiConfig?.defaultModel ? (
+                          <span className="block font-mono text-[10px] text-mute mt-1">
+                            โมเดลปัจจุบัน: {serverAiConfig.defaultModel}
+                          </span>
+                        ) : null}
+                      </p>
+                      <div className="text-[10px] text-mute font-mono pt-1 border-t border-hairline/60">
+                        * สามารถเปลี่ยนหัวข้อด้านบนหากต้องการใช้ API Key หรือผู้ให้บริการรายอื่น (เช่น Gemini, OpenAI, Claude, Custom)
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <>
+                      {/* Quick Presets for Custom / Smaller Providers */}
+                      {provider === 'custom' && (
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-mono text-mute">
+                            เลือกตั้งค่าด่วนสำหรับผู้ให้บริการรายย่อย / Local:
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {CUSTOM_QUICK_PRESETS.map((preset) => (
+                              <button
+                                key={preset.name}
+                                type="button"
+                                onClick={() => {
+                                  setCustomEndpoint(preset.endpoint);
+                                  setCustomModel(preset.model);
+                                }}
+                                className="px-2 py-0.5 rounded-xs bg-canvas hover:bg-link-bg-soft border border-hairline text-[10px] font-mono text-ink"
+                              >
+                                {preset.name}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Custom Endpoint URL */}
+                      {provider === 'custom' && (
+                        <div>
+                          <label className="block text-[10px] font-mono text-mute mb-1">
+                            API Endpoint URL (OpenAI-Compatible Chat Completions)
+                          </label>
+                          <input
+                            type="text"
+                            value={customEndpoint}
+                            onChange={(e) => setCustomEndpoint(e.target.value)}
+                            placeholder="https://api.tokenme.limited/api/v1/chat/completions"
+                            className="w-full h-8 px-2.5 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none font-mono text-[11px]"
+                          />
+                        </div>
+                      )}
+
+                      {/* Model Name Input */}
+                      <div>
+                        <label className="block text-[10px] font-mono text-mute mb-1">
+                          ชื่อโมเดล (Model ID) —{' '}
+                          <span>{PROVIDER_PRESETS[provider]?.modelHint}</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={customModel}
+                          onChange={(e) => setCustomModel(e.target.value)}
+                          placeholder={PROVIDER_PRESETS[provider]?.defaultModel}
+                          className="w-full h-8 px-2.5 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none font-mono text-caption"
+                        />
+                      </div>
+
+                      {/* API Token Input */}
+                      <div>
+                        <label className="block text-[10px] font-mono text-mute mb-1">
+                          API Token (เก็บในเบราว์เซอร์ของคุณเท่านั้น)
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showKey ? 'text' : 'password'}
+                            value={apiKey}
+                            onChange={(e) => setApiKey(e.target.value)}
+                            placeholder={PROVIDER_PRESETS[provider]?.keyPlaceholder}
+                            className="w-full h-8 pl-2.5 pr-9 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none font-mono text-caption"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowKey((v) => !v)}
+                            className="absolute right-2.5 top-2 text-mute hover:text-ink"
+                          >
+                            {showKey ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
 
                   <div className="flex items-center justify-between gap-2 pt-1">
                     <button
@@ -924,9 +1226,9 @@ export default function AIChatBot({
                       className="h-7 px-3 rounded-sm bg-primary text-on-primary font-mono text-[11px] inline-flex items-center gap-1"
                     >
                       <CheckCircle2 className="w-3 h-3 text-cyan" />
-                      <span>บันทึกการตั้งค่า</span>
+                      <span>{provider === 'default' ? 'ยืนยันการเลือก' : 'บันทึกการตั้งค่า'}</span>
                     </button>
-                    {apiKey && (
+                    {provider !== 'default' && apiKey && (
                       <button
                         type="button"
                         onClick={() => {
@@ -963,7 +1265,7 @@ export default function AIChatBot({
               </div>
 
               {/* Messages Area */}
-              <div className="flex-1 p-3.5 overflow-y-auto space-y-3 min-h-[220px] max-h-[320px] bg-canvas">
+              <div className="flex-1 p-3.5 overflow-y-auto space-y-3 min-h-[220px] max-h-[340px] bg-canvas">
                 {messages.map((m, idx) => (
                   <div
                     key={idx}
@@ -972,7 +1274,7 @@ export default function AIChatBot({
                     }`}
                   >
                     <div
-                      className={`max-w-[88%] rounded-md px-3 py-2 text-body-sm break-words ${
+                      className={`max-w-[88%] rounded-md px-3.5 py-2 text-body-sm break-words ${
                         m.role === 'user'
                           ? 'bg-primary text-on-primary'
                           : 'bg-canvas-soft border border-hairline text-body'
@@ -981,13 +1283,14 @@ export default function AIChatBot({
                       <DiscordMarkdownMessage
                         text={m.text}
                         isUser={m.role === 'user'}
+                        onSelectCard={onSelectCard}
                       />
                     </div>
                   </div>
                 ))}
                 {loading && (
                   <div className="flex justify-start">
-                    <div className="bg-canvas-soft border border-hairline rounded-md px-3 py-2 text-caption-mono text-mute animate-pulse">
+                    <div className="bg-canvas-soft border border-hairline rounded-md px-3.5 py-2 text-caption-mono text-mute animate-pulse">
                       กำลังประมวลผลบน {providerBadgeName}...
                     </div>
                   </div>

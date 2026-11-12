@@ -1,3 +1,46 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+let lastEnvMtime = 0;
+
+/**
+ * Synchronizes environment variables from .env file into process.env.
+ * Checks file modification time so changes to .env take effect immediately
+ * without requiring server restart.
+ */
+export function syncEnvFile() {
+  try {
+    const envPath = path.resolve(process.cwd(), '.env');
+    if (!fs.existsSync(envPath)) return;
+    const stat = fs.statSync(envPath);
+    if (stat.mtimeMs === lastEnvMtime) return;
+    lastEnvMtime = stat.mtimeMs;
+
+    const content = fs.readFileSync(envPath, 'utf8');
+    const lines = content.split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      let val = trimmed.slice(eqIdx + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      process.env[key] = val;
+    }
+  } catch {
+    // ignore file read error
+  }
+}
+
+// Initial sync on module load
+syncEnvFile();
+
 const DONE_STATES = new Set(['Done', 'Closed', 'Resolved', 'Completed']);
 const REVIEW_STATES = new Set(['Code Review', 'In Review']);
 
@@ -157,6 +200,28 @@ function createAdoRequestHelpers({ org, project, pat }) {
     );
     return results.flat();
   };
+
+  function stripHtml(html) {
+    if (!html) return '';
+    return String(html)
+      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/p>/gi, '\n')
+      .replace(/<\/div>/gi, '\n')
+      .replace(/<\/li>/gi, '\n')
+      .replace(/<li[^>]*>/gi, '• ')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/\r\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
 
   const mapWorkItem = (item) => {
     const f = item.fields || {};
@@ -389,6 +454,29 @@ function createAdoRequestHelpers({ org, project, pat }) {
           .filter(Boolean)
       : [];
 
+    let hasPr = false;
+    let prCount = 0;
+    if (Array.isArray(item.relations)) {
+      for (const rel of item.relations) {
+        const url = String(rel.url || '');
+        const relName = String(rel.attributes?.name || '');
+        if (
+          url.includes('PullRequestId') ||
+          url.includes('CodeReviewId') ||
+          rel.rel?.toLowerCase().includes('pullrequest') ||
+          relName.toLowerCase().includes('pull request')
+        ) {
+          hasPr = true;
+          prCount++;
+        }
+      }
+    }
+    if (!hasPr) {
+      hasPr =
+        tags.some((t) => /^pr\b|pull\s*request|pr#\d+/i.test(t)) ||
+        /review\s*\(\s*pr\s*\)/i.test(state);
+    }
+
     const titleStr = f['System.Title'] || '(No Title)';
     const stateLower = state.toLowerCase();
     const titleLower = titleStr.toLowerCase();
@@ -401,19 +489,41 @@ function createAdoRequestHelpers({ org, project, pat }) {
       titleLower.includes('(draft)') ||
       tags.some((t) => t.toLowerCase().includes('draft'));
 
+    const rawDescription =
+      f['System.Description'] ||
+      f['Microsoft.VSTS.TCM.ReproSteps'] ||
+      f['Custom.Description'] ||
+      f['Custom.Details'] ||
+      '';
+    const rawAcceptanceCriteria =
+      f['Microsoft.VSTS.Common.AcceptanceCriteria'] ||
+      f['Custom.AcceptanceCriteria'] ||
+      '';
+    const description = stripHtml(rawDescription);
+    const acceptanceCriteria = stripHtml(rawAcceptanceCriteria);
+    const activity = f['Microsoft.VSTS.Common.Activity'] || null;
+    const severity = f['Microsoft.VSTS.Common.Severity'] || null;
+
     return {
       id: item.id,
       title: titleStr,
+      description,
+      rawDescription,
+      acceptanceCriteria,
       type: normalizedWorkItemType,
       rawType: rawWorkItemType,
       state,
       isDraft,
+      hasPr,
+      prCount,
       reason: f['System.Reason'] || '',
       boardColumn: f['System.BoardColumn'] || '',
       areaPath: f['System.AreaPath'] || '',
       iterationPath: f['System.IterationPath'] || '',
       parentId,
       priority: f['Microsoft.VSTS.Common.Priority'] ?? null,
+      severity,
+      activity,
       tags,
       assignedTo: assigned
         ? {
@@ -492,7 +602,87 @@ function readJsonBody(req) {
   });
 }
 
+/**
+ * Resolves AI provider configuration from environment variables (.env),
+ * supporting any provider (Gemini, Claude, OpenAI, Custom/Groq/DeepSeek/TokenMe/Ollama).
+ */
+export function resolveAiServerConfig() {
+  syncEnvFile();
+  const env = process.env;
+  const rawProvider = String(
+    env.AI_PROVIDER || env.VITE_AI_PROVIDER || ''
+  ).trim().toLowerCase();
+
+  const genericKey = String(env.AI_API_KEY || env.VITE_AI_API_KEY || '').trim();
+  const geminiKey = String(
+    env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY || genericKey || ''
+  ).trim();
+  const openAiKey = String(
+    env.OPENAI_API_KEY || env.VITE_OPENAI_API_KEY || genericKey || ''
+  ).trim();
+  const claudeKey = String(
+    env.ANTHROPIC_API_KEY ||
+      env.CLAUDE_API_KEY ||
+      env.VITE_ANTHROPIC_API_KEY ||
+      env.VITE_CLAUDE_API_KEY ||
+      genericKey ||
+      ''
+  ).trim();
+  const customKey = String(
+    env.CUSTOM_AI_API_KEY ||
+      env.GROQ_API_KEY ||
+      env.DEEPSEEK_API_KEY ||
+      env.TOKENME_API_KEY ||
+      env.OPENROUTER_API_KEY ||
+      genericKey ||
+      ''
+  ).trim();
+
+  let defaultProvider = 'gemini';
+  if (['gemini', 'openai', 'claude', 'custom'].includes(rawProvider)) {
+    defaultProvider = rawProvider;
+  } else if ((env.ANTHROPIC_API_KEY || env.CLAUDE_API_KEY) && !env.GEMINI_API_KEY) {
+    defaultProvider = 'claude';
+  } else if (env.OPENAI_API_KEY && !env.GEMINI_API_KEY) {
+    defaultProvider = 'openai';
+  } else if (
+    (env.GROQ_API_KEY ||
+      env.DEEPSEEK_API_KEY ||
+      env.TOKENME_API_KEY ||
+      env.CUSTOM_AI_API_KEY ||
+      env.AI_ENDPOINT) &&
+    !env.GEMINI_API_KEY
+  ) {
+    defaultProvider = 'custom';
+  }
+
+  const defaultModel = String(
+    env.AI_MODEL || env.VITE_AI_MODEL || ''
+  ).trim();
+  const defaultEndpoint = String(
+    env.AI_ENDPOINT || env.VITE_AI_ENDPOINT || ''
+  ).trim();
+
+  const hasServerKeyByProvider = {
+    gemini: Boolean(geminiKey),
+    openai: Boolean(openAiKey),
+    claude: Boolean(claudeKey),
+    custom: Boolean(customKey),
+  };
+
+  return {
+    defaultProvider,
+    defaultModel,
+    defaultEndpoint,
+    hasServerKey: Boolean(hasServerKeyByProvider[defaultProvider]),
+    hasServerKeyByProvider,
+  };
+}
+
 export async function handleApiRequest(req, res) {
+  // Sync environment variables from .env on every incoming request
+  syncEnvFile();
+
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;
@@ -500,7 +690,7 @@ export async function handleApiRequest(req, res) {
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, x-ado-org, x-ado-project, x-ado-pat'
+      'Content-Type, x-ado-org, x-ado-project, x-ado-pat, x-access-code'
     );
     res.end();
     return;
@@ -512,12 +702,132 @@ export async function handleApiRequest(req, res) {
   // Normalize route name regardless of whether called via /api/xyz or /xyz
   const route = pathname.replace(/^\/api/, '').replace(/\/$/, '') || '/';
 
+  function isAccessCodeEnabled() {
+    const envFlag = String(
+      process.env.ENABLE_ACCESS_CODE ??
+        process.env.MEOW_ENABLE_ACCESS_CODE ??
+        process.env.VITE_ENABLE_ACCESS_CODE ??
+        ''
+    ).trim().toLowerCase();
+
+    // Default is false: ONLY enabled when explicitly set to 'true', '1', 'yes', or 'on'
+    return envFlag === 'true' || envFlag === '1' || envFlag === 'yes' || envFlag === 'on';
+  }
+
+  // Access Code Auth Verification
+  if (
+    (route === '/auth/code' || route === '/auth/verify-code' || route === '/auth') &&
+    req.method === 'POST'
+  ) {
+    if (!isAccessCodeEnabled()) {
+      sendJson(res, 403, {
+        error: 'ระบบปิดการเข้าใช้งานด้วย Access Code ไว้ตามการตั้งค่า (ENABLE_ACCESS_CODE=false)',
+      });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req);
+      const inputCode = String(body.code || '').trim();
+      const envCode = String(process.env.MEOW_ACCESS_CODE || '').trim();
+      const envHash = String(
+        process.env.MEOW_ACCESS_CODE_HASH || ''
+      ).trim().toLowerCase();
+
+      let inputHash = '';
+      try {
+        const crypto = await import('node:crypto');
+        inputHash = crypto
+          .createHash('sha256')
+          .update(inputCode)
+          .digest('hex')
+          .toLowerCase();
+      } catch {
+        // ignore
+      }
+
+      let isValid = false;
+      if (envCode && inputCode === envCode) {
+        isValid = true;
+      } else if (
+        envHash &&
+        (inputHash === envHash || inputCode.toLowerCase() === envHash)
+      ) {
+        isValid = true;
+      } else if (!envCode && !envHash) {
+        // If neither code nor hash configured in env, allow default secure demo code
+        if (
+          inputCode === 'MeowSprint2026!' ||
+          inputCode === 'meow-sprint-secret'
+        ) {
+          isValid = true;
+        }
+      }
+
+      if (!isValid) {
+        sendJson(res, 401, {
+          error: 'Access Code ไม่ถูกต้อง กรุณาตรวจสอบรหัสผ่านอีกครั้ง',
+        });
+        return;
+      }
+
+      const org = process.env.AZURE_DEVOPS_ORG || 'DefaultOrg';
+      const project = process.env.AZURE_DEVOPS_PROJECT || 'DefaultProject';
+
+      sendJson(res, 200, {
+        success: true,
+        mode: 'code',
+        org,
+        project,
+      });
+      return;
+    } catch (err) {
+      sendJson(res, 500, { error: err.message || 'Verification failed' });
+      return;
+    }
+  }
+
+  // Public AI Configuration endpoint (exposes default provider, model, and server key availability without exposing actual keys)
+  if (route === '/ai-config' && req.method === 'GET') {
+    sendJson(res, 200, resolveAiServerConfig());
+    return;
+  }
+
+  // Public Configuration & Auth status endpoint (accessible without PAT for LoginView)
+  if (route === '/config' && req.method === 'GET') {
+    const org = process.env.AZURE_DEVOPS_ORG || '';
+    const project = process.env.AZURE_DEVOPS_PROJECT || '';
+    sendJson(res, 200, {
+      org,
+      project,
+      enableAccessCode: isAccessCodeEnabled(),
+      hasEnvCode: Boolean(
+        process.env.MEOW_ACCESS_CODE || process.env.MEOW_ACCESS_CODE_HASH
+      ),
+      aiConfig: resolveAiServerConfig(),
+    });
+    return;
+  }
+
+  if (
+    (route === '/auth' || route === '/auth/status' || route === '/auth/code') &&
+    req.method === 'GET'
+  ) {
+    sendJson(res, 200, {
+      enableAccessCode: isAccessCodeEnabled(),
+      hasEnvCode: Boolean(
+        process.env.MEOW_ACCESS_CODE || process.env.MEOW_ACCESS_CODE_HASH
+      ),
+    });
+    return;
+  }
+
   // Stateless AI Chat Proxy (avoids browser CORS blocks for TokenMe, Claude, DeepSeek, Custom endpoints; stores nothing)
+  // Seamlessly resolves AI API Key, Provider, Model, and Endpoint from .env when not supplied in request body
   if (route === '/ai-chat' && req.method === 'POST') {
     try {
       const body = await readJsonBody(req);
       const {
-        provider = 'custom',
+        provider = '',
         endpoint = '',
         apiKey = '',
         model = '',
@@ -526,22 +836,139 @@ export async function handleApiRequest(req, res) {
         userPrompt = '',
       } = body;
 
+      const serverCfg = resolveAiServerConfig();
+      const rawProvider = String(provider || '').trim().toLowerCase();
+      const isDefault = !rawProvider || rawProvider === 'default';
+      const effectiveProvider = (
+        isDefault
+          ? (serverCfg.defaultProvider || 'gemini')
+          : rawProvider
+      ).toLowerCase();
+
       const cleanKey = String(apiKey || '').trim();
       const cleanModel = String(model || '').trim();
-      let cleanEndpoint = String(endpoint || '').trim();
+      const cleanEndpoint = String(endpoint || '').trim();
 
-      if (provider === 'claude') {
+      // Resolve API Key: request body takes priority (if not default), then generic AI_API_KEY, then provider-specific env keys
+      let effectiveKey = isDefault ? '' : cleanKey;
+      if (!effectiveKey) {
+        if (effectiveProvider === 'gemini') {
+          effectiveKey =
+            process.env.GEMINI_API_KEY ||
+            process.env.VITE_GEMINI_API_KEY ||
+            process.env.AI_API_KEY ||
+            process.env.VITE_AI_API_KEY ||
+            '';
+        } else if (effectiveProvider === 'openai') {
+          effectiveKey =
+            process.env.OPENAI_API_KEY ||
+            process.env.VITE_OPENAI_API_KEY ||
+            process.env.AI_API_KEY ||
+            process.env.VITE_AI_API_KEY ||
+            '';
+        } else if (effectiveProvider === 'claude') {
+          effectiveKey =
+            process.env.ANTHROPIC_API_KEY ||
+            process.env.CLAUDE_API_KEY ||
+            process.env.VITE_ANTHROPIC_API_KEY ||
+            process.env.VITE_CLAUDE_API_KEY ||
+            process.env.AI_API_KEY ||
+            process.env.VITE_AI_API_KEY ||
+            '';
+        } else if (effectiveProvider === 'custom') {
+          effectiveKey =
+            process.env.CUSTOM_AI_API_KEY ||
+            process.env.GROQ_API_KEY ||
+            process.env.DEEPSEEK_API_KEY ||
+            process.env.TOKENME_API_KEY ||
+            process.env.OPENROUTER_API_KEY ||
+            process.env.OPENAI_API_KEY ||
+            process.env.AI_API_KEY ||
+            process.env.VITE_AI_API_KEY ||
+            '';
+        }
+      }
+
+      // Resolve Model: request body takes priority (if not default), then AI_MODEL from env, then provider default
+      let effectiveModel =
+        (!isDefault ? cleanModel : '') ||
+        process.env.AI_MODEL ||
+        process.env.VITE_AI_MODEL ||
+        '';
+      if (!effectiveModel) {
+        if (effectiveProvider === 'gemini') {
+          effectiveModel = 'gemini-2.0-flash';
+        } else if (effectiveProvider === 'claude') {
+          effectiveModel = 'claude-3-5-sonnet-latest';
+        } else if (effectiveProvider === 'openai') {
+          effectiveModel = 'gpt-4o-mini';
+        } else if (effectiveProvider === 'custom') {
+          const ep = ((!isDefault ? cleanEndpoint : '') || process.env.AI_ENDPOINT || '').toLowerCase();
+          if (ep.includes('groq.com') || process.env.GROQ_API_KEY) {
+            effectiveModel = 'llama-3.3-70b-versatile';
+          } else if (ep.includes('deepseek.com') || process.env.DEEPSEEK_API_KEY) {
+            effectiveModel = 'deepseek-chat';
+          } else {
+            effectiveModel = 'google/gemma-4-31b-it';
+          }
+        }
+      }
+
+      // Resolve Endpoint: request body takes priority (if not default), then AI_ENDPOINT from env, then provider default
+      let effectiveEndpoint =
+        (!isDefault ? cleanEndpoint : '') ||
+        process.env.AI_ENDPOINT ||
+        process.env.VITE_AI_ENDPOINT ||
+        '';
+      if (!effectiveEndpoint) {
+        if (effectiveProvider === 'gemini') {
+          effectiveEndpoint = 'https://generativelanguage.googleapis.com/v1beta';
+        } else if (effectiveProvider === 'claude') {
+          effectiveEndpoint = 'https://api.anthropic.com/v1/messages';
+        } else if (effectiveProvider === 'openai') {
+          effectiveEndpoint = 'https://api.openai.com/v1/chat/completions';
+        } else if (effectiveProvider === 'custom') {
+          if (process.env.GROQ_API_KEY) {
+            effectiveEndpoint = 'https://api.groq.com/openai/v1/chat/completions';
+          } else if (process.env.DEEPSEEK_API_KEY) {
+            effectiveEndpoint = 'https://api.deepseek.com/v1/chat/completions';
+          } else {
+            effectiveEndpoint = 'https://api.tokenme.limited/api/v1/chat/completions';
+          }
+        }
+      }
+
+      const isLocalhost =
+        effectiveEndpoint.includes('localhost') ||
+        effectiveEndpoint.includes('127.0.0.1');
+
+      if (!effectiveKey && !isLocalhost) {
+        const keyHint =
+          effectiveProvider === 'openai'
+            ? 'OPENAI_API_KEY หรือ AI_API_KEY'
+            : effectiveProvider === 'claude'
+            ? 'ANTHROPIC_API_KEY หรือ AI_API_KEY'
+            : effectiveProvider === 'gemini'
+            ? 'GEMINI_API_KEY หรือ AI_API_KEY'
+            : 'AI_API_KEY, GROQ_API_KEY หรือ DEEPSEEK_API_KEY';
+        sendJson(res, 400, {
+          error: `ไม่พบ API Key สำหรับ ${effectiveProvider} (กรุณาระบุในหน้าต่างตั้งค่า AI หรือกำหนด ${keyHint} ในไฟล์ .env)`,
+        });
+        return;
+      }
+
+      if (effectiveProvider === 'claude') {
         const targetUrl =
-          cleanEndpoint || 'https://api.anthropic.com/v1/messages';
+          effectiveEndpoint || 'https://api.anthropic.com/v1/messages';
         const upstreamRes = await fetch(targetUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-api-key': cleanKey,
+            'x-api-key': effectiveKey,
             'anthropic-version': '2023-06-01',
           },
           body: JSON.stringify({
-            model: cleanModel || 'claude-3-5-sonnet-latest',
+            model: effectiveModel || 'claude-3-5-sonnet-latest',
             max_tokens: 1024,
             system: systemInstruction,
             messages: [
@@ -559,7 +986,7 @@ export async function handleApiRequest(req, res) {
             error:
               data.error?.message ||
               data.message ||
-              `Claude API Error (${upstreamRes.status})`,
+              `Claude API Error (${upstreamRes.status}): กรุณาตรวจสอบ Claude API Key หรือ Model`,
           });
           return;
         }
@@ -571,31 +998,66 @@ export async function handleApiRequest(req, res) {
         return;
       }
 
-      if (provider === 'gemini') {
-        const geminiModel = cleanModel || 'gemini-2.0-flash';
-        const baseUrl = (
-          cleanEndpoint || 'https://generativelanguage.googleapis.com/v1beta'
-        ).replace(/\/$/, '');
+      if (effectiveProvider === 'gemini') {
+        const geminiModel = effectiveModel || 'gemini-2.0-flash';
+        const baseUrl = effectiveEndpoint.replace(/\/$/, '');
         const targetUrl = `${baseUrl}/models/${encodeURIComponent(
           geminiModel
-        )}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+        )}:generateContent?key=${encodeURIComponent(effectiveKey)}`;
+
+        // Gemini contents MUST begin with role 'user' and alternate properly
+        const rawTurns = messages
+          .map((m) => ({
+            role: m.role === 'assistant' ? 'model' : 'user',
+            parts: [{ text: String(m.text || m.content || '').trim() }],
+          }))
+          .filter((t) => t.parts[0].text);
+
+        // Strip leading 'model' messages before the first user message
+        const firstUserIdx = rawTurns.findIndex((t) => t.role === 'user');
+        const validTurns =
+          firstUserIdx >= 0 ? rawTurns.slice(firstUserIdx) : [];
+
+        // Merge adjacent turns of the same role
+        const contents = [];
+        for (const t of validTurns) {
+          if (
+            contents.length > 0 &&
+            contents[contents.length - 1].role === t.role
+          ) {
+            contents[contents.length - 1].parts[0].text +=
+              '\n\n' + t.parts[0].text;
+          } else {
+            contents.push(t);
+          }
+        }
+
+        // Add the current user prompt
+        if (
+          contents.length > 0 &&
+          contents[contents.length - 1].role === 'user'
+        ) {
+          contents[contents.length - 1].parts[0].text +=
+            '\n\n' + String(userPrompt || '').trim();
+        } else {
+          contents.push({
+            role: 'user',
+            parts: [{ text: String(userPrompt || '').trim() }],
+          });
+        }
+
         const upstreamRes = await fetch(targetUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: systemInstruction }],
-            },
-            contents: [
-              ...messages.map((m) => ({
-                role: m.role === 'assistant' ? 'model' : 'user',
-                parts: [{ text: m.text || m.content || '' }],
-              })),
-              {
-                role: 'user',
-                parts: [{ text: userPrompt }],
-              },
-            ],
+            ...(systemInstruction
+              ? {
+                  systemInstruction: {
+                    parts: [{ text: systemInstruction }],
+                  },
+                }
+              : {}),
+            contents,
           }),
         });
         const data = await upstreamRes.json().catch(() => ({}));
@@ -603,7 +1065,7 @@ export async function handleApiRequest(req, res) {
           sendJson(res, upstreamRes.status, {
             error:
               data.error?.message ||
-              `Gemini API Error (${upstreamRes.status})`,
+              `Gemini API Error (${upstreamRes.status}): กรุณาตรวจสอบ Gemini API Key และ Model`,
           });
           return;
         }
@@ -616,21 +1078,22 @@ export async function handleApiRequest(req, res) {
       }
 
       // OpenAI / TokenMe / OpenRouter / Groq / DeepSeek / Custom OpenAI-Compatible
-      if (!cleanEndpoint) {
-        cleanEndpoint = 'https://api.openai.com/v1/chat/completions';
+      let chatEndpoint = effectiveEndpoint;
+      if (!chatEndpoint) {
+        chatEndpoint = 'https://api.openai.com/v1/chat/completions';
       } else if (
-        !cleanEndpoint.endsWith('/chat/completions') &&
-        !cleanEndpoint.includes('/chat/completions?')
+        !chatEndpoint.endsWith('/chat/completions') &&
+        !chatEndpoint.includes('/chat/completions?')
       ) {
-        // Auto-append /chat/completions if user only pasted base URL like https://api.tokenme.limited/api/v1
-        cleanEndpoint = cleanEndpoint.replace(/\/$/, '') + '/chat/completions';
+        // Auto-append /chat/completions if user only pasted base URL
+        chatEndpoint = chatEndpoint.replace(/\/$/, '') + '/chat/completions';
       }
 
       const headers = {
         'Content-Type': 'application/json',
       };
-      if (cleanKey) {
-        headers.Authorization = `Bearer ${cleanKey}`;
+      if (effectiveKey) {
+        headers.Authorization = `Bearer ${effectiveKey}`;
       }
 
       // Build messages payload; some models (e.g. google/gemma-*-it on OpenAI-compatible gateways) reject "system" role,
@@ -656,23 +1119,23 @@ export async function handleApiRequest(req, res) {
         ];
       };
 
-      const isGemmaModel = cleanModel.toLowerCase().includes('gemma');
-      let upstreamRes = await fetch(cleanEndpoint, {
+      const isGemmaModel = (effectiveModel || '').toLowerCase().includes('gemma');
+      let upstreamRes = await fetch(chatEndpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          model: cleanModel || 'gpt-4o-mini',
+          model: effectiveModel || 'gpt-4o-mini',
           messages: buildChatMessages(!isGemmaModel),
         }),
       });
 
       // Fallback without system role if 400 Bad Request returned
       if (!upstreamRes.ok && upstreamRes.status === 400 && !isGemmaModel) {
-        upstreamRes = await fetch(cleanEndpoint, {
+        upstreamRes = await fetch(chatEndpoint, {
           method: 'POST',
           headers,
           body: JSON.stringify({
-            model: cleanModel || 'gpt-4o-mini',
+            model: effectiveModel || 'gpt-4o-mini',
             messages: buildChatMessages(false),
           }),
         });
@@ -686,7 +1149,7 @@ export async function handleApiRequest(req, res) {
             : data.error?.message ||
               data.message ||
               data.detail ||
-              `AI API Error (${upstreamRes.status})`;
+              `AI API Error (${upstreamRes.status}): กรุณาตรวจสอบ API Key หรือ Model`;
         sendJson(res, upstreamRes.status, { error: errMsg });
         return;
       }
@@ -738,7 +1201,16 @@ export async function handleApiRequest(req, res) {
     project = String(rawProject).trim();
   }
 
+  const accessCodeHeader = String(req.headers['x-access-code'] || '').trim();
+
   if (!org || !project || !pat) {
+    if (accessCodeHeader && !pat) {
+      sendJson(res, 401, {
+        error:
+          'ไม่พบ AZURE_DEVOPS_PAT ในไฟล์ .env ของเซิร์ฟเวอร์ กรุณากำหนด AZURE_DEVOPS_PAT ใน .env เพื่อเข้าใช้งานด้วย Access Code',
+      });
+      return;
+    }
     sendJson(res, 401, {
       error:
         'กรุณาเข้าสู่ระบบด้วย Organization, Project และ Personal Access Token (PAT)',
@@ -751,7 +1223,15 @@ export async function handleApiRequest(req, res) {
 
   try {
     if (route === '/config') {
-      sendJson(res, 200, { org, project });
+      sendJson(res, 200, {
+        org,
+        project,
+        enableAccessCode: isAccessCodeEnabled(),
+        hasEnvCode: Boolean(
+          process.env.MEOW_ACCESS_CODE || process.env.MEOW_ACCESS_CODE_HASH
+        ),
+        aiConfig: resolveAiServerConfig(),
+      });
       return;
     }
 
@@ -811,8 +1291,9 @@ export async function handleApiRequest(req, res) {
         .filter(Boolean);
       const iterationPath = getParam('iterationPath');
       const iterationId = getParam('iterationId');
+      const allSprints = getParam('allSprints') === 'true' || getParam('all') === 'true';
 
-      if (!iterationPath) {
+      if (!iterationPath && !allSprints) {
         sendJson(res, 400, { error: 'Missing iterationPath parameter' });
         return;
       }
@@ -868,8 +1349,11 @@ export async function handleApiRequest(req, res) {
         areaClause = ` AND (${clauses.join(' OR ')})`;
       }
 
-      const escapedIter = iterationPath.replace(/'/g, "''");
-      const wiqlQuery = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.IterationPath] UNDER '${escapedIter}'${areaClause} ORDER BY [Microsoft.VSTS.Common.BacklogPriority] ASC, [System.Id] ASC`;
+      const escapedIter = (iterationPath || '').replace(/'/g, "''");
+      const iterClause = allSprints
+        ? ''
+        : ` AND [System.IterationPath] UNDER '${escapedIter}'`;
+      const wiqlQuery = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project${iterClause}${areaClause} ORDER BY [Microsoft.VSTS.Common.BacklogPriority] ASC, [System.Id] ASC`;
 
       const [wiqlData, publicHolidays] = await Promise.all([
         adoFetch(

@@ -86,15 +86,6 @@ export function getWorkItemTypeMeta(type) {
   const raw = String(type || '').trim();
   const lower = raw.toLowerCase();
 
-  if (lower === 'task') {
-    return {
-      category: 'task',
-      shortLabel: 'TASK',
-      fullLabel: 'Task',
-      badgeClass: 'bg-link-bg-soft text-link-deep border border-link/30',
-      dotClass: 'bg-link',
-    };
-  }
   if (lower.includes('bug')) {
     return {
       category: 'bug',
@@ -111,6 +102,15 @@ export function getWorkItemTypeMeta(type) {
       fullLabel: raw.replace(/^axons[-_\s]*/i, ''),
       badgeClass: 'bg-violet-soft text-violet-deep border border-violet/30',
       dotClass: 'bg-violet',
+    };
+  }
+  if (lower === 'task' || lower.includes('task')) {
+    return {
+      category: 'task',
+      shortLabel: 'TASK',
+      fullLabel: 'Task',
+      badgeClass: 'bg-link-bg-soft text-link-deep border border-link/30',
+      dotClass: 'bg-link',
     };
   }
   const isPbi =
@@ -158,13 +158,75 @@ export function isExecuteTestTask(item) {
   if (!item) return false;
   const cat = getWorkItemTypeMeta(item.type).category;
   if (cat !== 'task') return false;
-  const title = String(item.title || '').toLowerCase();
-  const compact = title.replace(/[\s_-]+/g, '');
-  return (
+
+  const title = String(item.title || '').toLowerCase().trim();
+  const compact = title.replace(/[\s_\-\.\/]+/g, '');
+
+  // 1. Direct Execution keywords: executetest, testexecution, etc.
+  if (
     compact.includes('executetest') ||
     compact.includes('testexecution') ||
+    compact.includes('executingtest') ||
     (title.includes('execute') && title.includes('test'))
-  );
+  ) {
+    return true;
+  }
+
+  // 2. Dev-Test keywords: dev-test, dev test, devtest, dev_test, development test
+  if (
+    compact.includes('devtest') ||
+    compact.includes('developmenttest') ||
+    /\bdev[\s_\-\.\/]+test/i.test(title)
+  ) {
+    return true;
+  }
+
+  // 3. QA / Team testing tasks: qa-test, sit-test, uat-test, e2e-test, auto-test, run-test, etc.
+  if (
+    compact.includes('qatest') ||
+    compact.includes('sittest') ||
+    compact.includes('uattest') ||
+    compact.includes('e2etest') ||
+    compact.includes('autotest') ||
+    compact.includes('runtest') ||
+    compact.includes('manualtest') ||
+    compact.includes('smoketest') ||
+    compact.includes('regressiontest') ||
+    compact.includes('systemtest') ||
+    compact.includes('integrationtest') ||
+    /\b(qa|sit|uat|e2e|auto|run|smoke|regression|system|integration)[\s_\-\.\/]+test/i.test(title)
+  ) {
+    return true;
+  }
+
+  // 4. Exact or Prefix test task titles: "test", "testing", "[test]", "test:", "dev-test:"
+  if (
+    compact === 'test' ||
+    compact === 'testing' ||
+    /^(\[test\]|\[testing\]|\[dev-test\]|test\s*:|testing\s*:|test\s*-|dev-test\s*:)/i.test(title)
+  ) {
+    return true;
+  }
+
+  // 5. Thai test terms: ทดสอบ, เทสระบบ, รันเทส
+  if (
+    title.includes('ทดสอบ') ||
+    title.includes('รันเทส') ||
+    title.includes('เทสระบบ')
+  ) {
+    return true;
+  }
+
+  // 6. Activity is 'Testing' and title mentions test
+  if (
+    item.activity &&
+    String(item.activity).toLowerCase().includes('test') &&
+    title.includes('test')
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 export function isIncompleteTaskOrBug(item) {
@@ -238,4 +300,63 @@ export function formatShortDate(dateKey) {
 export function formatNumber(n) {
   if (!n && n !== 0) return '0';
   return Number.isInteger(n) ? String(n) : Number(n).toFixed(1).replace(/\.0$/, '');
+}
+
+export function hasCardPr(item) {
+  if (!item) return false;
+  if (item.hasPr) return true;
+  if (Number(item.prCount) > 0) return true;
+  const s = String(item.state || '');
+  if (/review\s*\(\s*pr\s*\)/i.test(s)) return true;
+  if (Array.isArray(item.tags)) {
+    if (item.tags.some((t) => /^pr\b|pull\s*request|pr#\d+/i.test(t))) return true;
+  }
+  return false;
+}
+
+export function cleanLatexMath(text) {
+  if (!text) return '';
+  return String(text)
+    .replace(/\\rightarrow/g, '→')
+    .replace(/\\leftarrow/g, '←')
+    .replace(/\\Rightarrow/g, '⇒')
+    .replace(/\\Leftarrow/g, '⇐')
+    .replace(/\\leftrightarrow/g, '↔')
+    .replace(/\\le\b/g, '≤')
+    .replace(/\\ge\b/g, '≥')
+    .replace(/\\approx/g, '≈')
+    .replace(/\\times/g, '×')
+    .replace(/\\div/g, '÷')
+    .replace(/\\pm/g, '±')
+    .replace(/\$\s*→\s*\$/g, '→')
+    .replace(/\$\s*←\s*\$/g, '←')
+    .replace(/\$\s*⇒\s*\$/g, '⇒')
+    .replace(/\$\s*⇐\s*\$/g, '⇐')
+    .replace(/\$\s*\\rightarrow\s*\$/g, '→')
+    .replace(/\$\s*\\leftarrow\s*\$/g, '←')
+    .replace(/\$\s*\\Rightarrow\s*\$/g, '⇒')
+    .replace(/\$\s*\\Leftarrow\s*\$/g, '⇐')
+    .replace(/\$([^\$\n]+)\$/g, '$1');
+}
+
+export function stripHtml(html) {
+  if (!html) return '';
+  return String(html)
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<\/div>/gi, '\n')
+    .replace(/<\/li>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }

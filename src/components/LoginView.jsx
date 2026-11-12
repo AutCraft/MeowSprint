@@ -15,12 +15,16 @@ import {
   ChevronDown,
   ChevronRight,
   Lock,
+  Sparkles,
+  Shield,
 } from 'lucide-react';
 import logoImg from '../img/Logo.png';
 import {
   loadRememberedCreds,
   saveActiveSession,
+  saveCodeSession,
   saveCsvSession,
+  clearActiveSession,
   clearRememberedCreds,
   apiFetch,
 } from '../utils/auth.js';
@@ -28,6 +32,25 @@ import { parseUploadedCsvData } from '../utils/csvParser.js';
 
 export default function LoginView({ onLoginSuccess }) {
   const remembered = loadRememberedCreds();
+
+  const [enableAccessCode, setEnableAccessCode] = useState(() => {
+    const viteEnv = String(
+      import.meta.env?.VITE_ENABLE_ACCESS_CODE ?? ''
+    ).trim().toLowerCase();
+    // Default is false: ONLY show if explicitly set to true in env
+    return viteEnv === 'true' || viteEnv === '1' || viteEnv === 'yes' || viteEnv === 'on';
+  });
+
+  const [loginMode, setLoginMode] = useState(() => {
+    const viteEnv = String(
+      import.meta.env?.VITE_ENABLE_ACCESS_CODE ?? ''
+    ).trim().toLowerCase();
+    const codeExplicitlyEnabled =
+      viteEnv === 'true' || viteEnv === '1' || viteEnv === 'yes' || viteEnv === 'on';
+    return codeExplicitlyEnabled ? 'code' : 'csv';
+  });
+  const [accessCode, setAccessCode] = useState('');
+  const [showAccessCode, setShowAccessCode] = useState(false);
 
   const [org, setOrg] = useState(remembered?.org || '');
   const [project, setProject] = useState(remembered?.project || '');
@@ -46,6 +69,27 @@ export default function LoginView({ onLoginSuccess }) {
   const [hasRemembered, setHasRemembered] = useState(
     Boolean(remembered?.org || remembered?.project || remembered?.pat)
   );
+
+  useEffect(() => {
+    let isMounted = true;
+    fetch('/api/config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!isMounted || !data) return;
+        if (typeof data.enableAccessCode === 'boolean') {
+          setEnableAccessCode(data.enableAccessCode);
+          if (data.enableAccessCode) {
+            setLoginMode((prev) => (prev === 'csv' ? 'code' : prev));
+          } else {
+            setLoginMode((prev) => (prev === 'code' ? 'csv' : prev));
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     const saved = loadRememberedCreds();
@@ -108,6 +152,44 @@ export default function LoginView({ onLoginSuccess }) {
     }
   };
 
+  const handleSubmitCode = async (e) => {
+    e.preventDefault();
+    setError(null);
+    const cleanCode = accessCode.trim();
+    if (!cleanCode) {
+      setError('กรุณากรอก Access Code');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: cleanCode }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Access Code ไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง');
+      }
+
+      const codeSession = saveCodeSession(
+        { org: data.org, project: data.project, code: cleanCode },
+        rememberMe
+      );
+
+      // Fetch initial teams using the session
+      const teamsRes = await apiFetch('/api/teams', {}, codeSession).catch(() => ({
+        teams: [],
+      }));
+      onLoginSuccess(codeSession, teamsRes.teams || []);
+    } catch (err) {
+      setError(err.message || 'เกิดข้อผิดพลาดในการตรวจสอบ Access Code');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleSubmitToken = async (e) => {
     e.preventDefault();
     setError(null);
@@ -143,10 +225,18 @@ export default function LoginView({ onLoginSuccess }) {
   };
 
   const handleClearSaved = () => {
+    try {
+      localStorage.clear();
+      sessionStorage.clear();
+    } catch {
+      // ignore
+    }
     clearRememberedCreds();
+    clearActiveSession();
     setOrg('');
     setProject('');
     setPat('');
+    setAccessCode('');
     setHasRemembered(false);
     setError(null);
   };
@@ -197,8 +287,54 @@ export default function LoginView({ onLoginSuccess }) {
               เริ่มต้นใช้งาน MeowSprint.
             </h1>
             <p className="text-body-sm text-body mt-1">
-              อัปโหลดไฟล์ CSV ที่ Export จาก Azure Boards เพื่อดูสรุป Sprint, ตารางเวลาทีม และภาระงานได้ทันที
+              {enableAccessCode
+                ? 'เข้าใช้งานด้วย Access Code ประจำทีม หรืออัปโหลดไฟล์ CSV จาก Azure Boards เพื่อดูสรุป Sprint ได้ทันที'
+                : 'อัปโหลดไฟล์ CSV จาก Azure Boards หรือเชื่อมต่อด้วย Azure DevOps PAT เพื่อดูสรุป Sprint ได้ทันที'}
             </p>
+
+            {/* Login Mode Selector Pills */}
+            <div className="mt-4 flex items-center gap-1.5 p-1 rounded-sm bg-canvas-soft border border-hairline">
+              {enableAccessCode && (
+                <button
+                  type="button"
+                  onClick={() => setLoginMode('code')}
+                  className={`flex-1 py-1.5 px-3 rounded-xs text-caption-mono font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                    loginMode === 'code'
+                      ? 'bg-primary text-on-primary shadow-xs'
+                      : 'text-body hover:text-ink'
+                  }`}
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Access Code</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setLoginMode('csv')}
+                className={`flex-1 py-1.5 px-3 rounded-xs text-caption-mono font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                  loginMode === 'csv'
+                    ? 'bg-primary text-on-primary shadow-xs'
+                    : 'text-body hover:text-ink'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>อัปโหลด CSV</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setLoginMode('pat')}
+                className={`flex-1 py-1.5 px-3 rounded-xs text-caption-mono font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                  loginMode === 'pat'
+                    ? 'bg-primary text-on-primary shadow-xs'
+                    : 'text-body hover:text-ink'
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Azure PAT</span>
+              </button>
+            </div>
           </div>
 
           <div className="p-5 sm:p-8 space-y-6">
@@ -209,91 +345,139 @@ export default function LoginView({ onLoginSuccess }) {
               </div>
             )}
 
-            {/* PRIMARY ENTRY: UPLOAD CSV */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-caption-mono uppercase text-ink font-medium flex items-center gap-1.5">
-                  <FileSpreadsheet className="w-4 h-4 text-link" />
-                  <span>อัปโหลดไฟล์ CSV (แนะนำ · ใช้งานได้ทันที)</span>
-                </span>
-                <span className="text-caption-mono text-mute">.CSV UTF-8</span>
-              </div>
-
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setDragActive(true);
-                }}
-                onDragLeave={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setDragActive(false);
-                }}
-                onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
-                className={`border-2 border-dashed rounded-md p-6 sm:p-8 text-center cursor-pointer transition-all ${
-                  dragActive
-                    ? 'border-link bg-link-bg-soft/30'
-                    : 'border-hairline-strong/60 hover:border-ink bg-canvas-soft hover:bg-canvas-soft-2/60'
-                }`}
-              >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".csv,text/csv"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) handleCsvFile(file);
-                  }}
-                  className="hidden"
-                />
-                <div className="w-12 h-12 rounded-full bg-primary text-on-primary flex items-center justify-center mx-auto mb-3 shadow-level-2">
-                  <Upload className="w-5 h-5" />
-                </div>
-                <div className="text-body-md-strong text-ink">
-                  คลิกเพื่อเลือกไฟล์ CSV หรือลากไฟล์มาวางที่นี่
-                </div>
-                <p className="text-caption text-body mt-1">
-                  รองรับไฟล์ CSV จาก Azure Boards Query / Backlog หรือไฟล์ที่ Export จาก MeowSprint
-                </p>
-                <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-pill bg-primary text-on-primary text-body-sm-strong">
-                  <span>เลือกไฟล์ .CSV จากเครื่อง</span>
-                  <ArrowRight className="w-4 h-4" />
-                </div>
-              </div>
-            </div>
-
-            {/* COLLAPSIBLE / HIDDEN SECTION: CONNECT VIA TOKEN (READ-ONLY) */}
-            <div className="border border-hairline rounded-md overflow-hidden bg-canvas-soft/60">
-              <button
-                type="button"
-                onClick={() => setShowTokenSection((v) => !v)}
-                className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-canvas-soft-2 transition-colors"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  {showTokenSection ? (
-                    <ChevronDown className="w-4 h-4 text-body shrink-0" />
-                  ) : (
-                    <ChevronRight className="w-4 h-4 text-body shrink-0" />
-                  )}
-                  <KeyRound className="w-4 h-4 text-ink shrink-0" />
-                  <span className="text-body-sm-strong text-ink truncate">
-                    เชื่อมต่อผ่าน Azure DevOps Token (PAT)
-                  </span>
-                  {hasRemembered && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-soft text-success-deep text-[11px] font-mono shrink-0">
-                      <CheckCircle2 className="w-3 h-3" />
-                      จำค่าไว้แล้ว
+            {/* TAB 1: ACCESS CODE LOGIN */}
+            {enableAccessCode && loginMode === 'code' && (
+              <form onSubmit={handleSubmitCode} className="space-y-4">
+                <div className="p-3 rounded-sm bg-link-bg-soft/50 border border-link/30 text-link-deep text-caption flex items-start gap-2.5">
+                  <Shield className="w-4 h-4 shrink-0 mt-0.5 text-link" />
+                  <div>
+                    <strong className="font-semibold block text-ink">
+                      รหัสผ่านเข้าใช้งาน (Server Environment Protected)
+                    </strong>
+                    <span>
+                      ใส่รหัส Access Code ที่ได้รับจากทีม เพื่อเข้าถึง Azure Boards และ Sprint Dashboard ได้ทันทีโดยไม่ต้องใส่ PAT หรืออัปโหลดไฟล์
                     </span>
-                  )}
+                  </div>
                 </div>
-                <span className="text-caption-mono text-mute shrink-0 ml-2">
-                  {showTokenSection ? 'ซ่อน' : 'คลิกเพื่อกรอก Token'}
-                </span>
-              </button>
 
-              {showTokenSection && (
+                <div>
+                  <label className="block text-caption-mono uppercase text-body mb-1.5">
+                    ACCESS CODE (รหัสผ่านเข้าใช้งาน)
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-mute absolute left-3.5 top-3" />
+                    <input
+                      type={showAccessCode ? 'text' : 'password'}
+                      value={accessCode}
+                      onChange={(e) => setAccessCode(e.target.value)}
+                      placeholder="กรอกรหัส Access Code เช่น MEOW-SEC-..."
+                      required
+                      autoFocus
+                      className="w-full h-10 pl-10 pr-10 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowAccessCode((v) => !v)}
+                      className="absolute right-3 top-2.5 text-mute hover:text-ink"
+                      title={showAccessCode ? 'ซ่อนรหัส' : 'แสดงรหัส'}
+                    >
+                      {showAccessCode ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-1">
+                  <label className="flex items-center gap-2 cursor-pointer text-caption text-body">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="rounded-xs border-hairline text-primary focus:ring-0"
+                    />
+                    <span>จดจำการเข้าสู่ระบบในอุปกรณ์นี้</span>
+                  </label>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full h-10 rounded-sm bg-primary text-on-primary hover:bg-ink/90 text-body-sm-strong font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                >
+                  {submitting ? (
+                    <span>กำลังตรวจสอบรหัส...</span>
+                  ) : (
+                    <>
+                      <span>เข้าสู่ระบบด้วย Access Code</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </form>
+            )}
+
+            {/* TAB 2: PRIMARY ENTRY: UPLOAD CSV */}
+            {loginMode === 'csv' && (
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-caption-mono uppercase text-ink font-medium flex items-center gap-1.5">
+                    <FileSpreadsheet className="w-4 h-4 text-link" />
+                    <span>อัปโหลดไฟล์ CSV (Azure Boards Query / Backlog)</span>
+                  </span>
+                  <span className="text-caption-mono text-mute">.CSV UTF-8</span>
+                </div>
+
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDragActive(true);
+                  }}
+                  onDragLeave={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDragActive(false);
+                  }}
+                  onDrop={handleDrop}
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`border-2 border-dashed rounded-md p-6 sm:p-8 text-center cursor-pointer transition-all ${
+                    dragActive
+                      ? 'border-link bg-link-bg-soft/30'
+                      : 'border-hairline-strong/60 hover:border-ink bg-canvas-soft hover:bg-canvas-soft-2/60'
+                  }`}
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleCsvFile(file);
+                    }}
+                    className="hidden"
+                  />
+                  <div className="w-12 h-12 rounded-full bg-primary text-on-primary flex items-center justify-center mx-auto mb-3 shadow-level-2">
+                    <Upload className="w-5 h-5" />
+                  </div>
+                  <div className="text-body-md-strong text-ink">
+                    คลิกเพื่อเลือกไฟล์ CSV หรือลากไฟล์มาวางที่นี่
+                  </div>
+                  <p className="text-caption text-body mt-1">
+                    รองรับไฟล์ CSV จาก Azure Boards Query / Backlog หรือไฟล์ที่ Export จาก MeowSprint
+                  </p>
+                  <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-pill bg-primary text-on-primary text-body-sm-strong">
+                    <span>เลือกไฟล์ .CSV จากเครื่อง</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: CONNECT VIA TOKEN (READ-ONLY) */}
+            {loginMode === 'pat' && (
                 <form
                   onSubmit={handleSubmitToken}
                   className="p-4 sm:p-5 border-t border-hairline bg-canvas space-y-4"
@@ -448,11 +632,13 @@ export default function LoginView({ onLoginSuccess }) {
               )}
             </div>
           </div>
-        </div>
-      </main>
+        </main>
 
-      <footer className="py-4 px-4 text-center text-caption-mono text-mute border-t border-hairline bg-canvas">
-        ข้อมูล CSV และ Token จะถูกประมวลผลบนเบราว์เซอร์ของคุณอย่างปลอดภัย
+      <footer className="py-4 px-4 text-center text-caption-mono text-mute border-t border-hairline bg-canvas flex flex-wrap items-center justify-center gap-2.5">
+        <span>ข้อมูล CSV และ Token จะถูกประมวลผลบนเบราว์เซอร์ของคุณอย่างปลอดภัย</span>
+        <span className="px-2 py-0.5 rounded-full bg-link-bg-soft/70 text-link-deep text-caption-mono font-semibold border border-link/30">
+          Beta 1.0
+        </span>
       </footer>
     </div>
   );
