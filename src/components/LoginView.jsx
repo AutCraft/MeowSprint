@@ -163,11 +163,21 @@ export default function LoginView({ onLoginSuccess }) {
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/auth/code', {
+      let res = await fetch('/api/auth/code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: cleanCode }),
       });
+
+      // Seamless fallback to /api/auth if /api/auth/code returns 404
+      if (res.status === 404) {
+        res = await fetch('/api/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: cleanCode }),
+        });
+      }
+
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
         throw new Error(data.error || 'Access Code ไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง');
