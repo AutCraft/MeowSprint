@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import {
   RefreshCw,
   ExternalLink,
@@ -330,13 +331,9 @@ export default function App() {
     return false;
   });
 
-  const toggleDarkMode = useCallback(() => {
-    setIsDarkMode((prev) => !prev);
-  }, []);
-
-  useEffect(() => {
+  const applyTheme = useCallback((dark) => {
     const root = document.documentElement;
-    if (isDarkMode) {
+    if (dark) {
       root.classList.add('dark');
       root.setAttribute('data-theme', 'dark');
       try {
@@ -353,7 +350,63 @@ export default function App() {
         // ignore
       }
     }
-  }, [isDarkMode]);
+  }, []);
+
+  const toggleDarkMode = useCallback(
+    (event) => {
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+      if (typeof document === 'undefined' || !document.startViewTransition || reducedMotion) {
+        setIsDarkMode((prev) => !prev);
+        return;
+      }
+
+      const rect = event?.currentTarget?.getBoundingClientRect?.();
+      const x = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
+      const y = rect ? rect.top + rect.height / 2 : window.innerHeight / 2;
+      const endRadius = Math.hypot(
+        Math.max(x, window.innerWidth - x),
+        Math.max(y, window.innerHeight - y)
+      );
+
+      const transition = document.startViewTransition(() => {
+        flushSync(() => {
+          setIsDarkMode((prev) => {
+            const next = !prev;
+            applyTheme(next);
+            return next;
+          });
+        });
+      });
+
+      transition.ready
+        .then(() => {
+          document.documentElement.animate(
+            {
+              clipPath: [
+                `circle(0px at ${x}px ${y}px)`,
+                `circle(${endRadius}px at ${x}px ${y}px)`,
+              ],
+            },
+            {
+              duration: 500,
+              easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+              pseudoElement: '::view-transition-new(root)',
+            }
+          );
+        })
+        .catch(() => {
+          // ignore if transition is skipped/aborted
+        });
+    },
+    [applyTheme]
+  );
+
+  useEffect(() => {
+    applyTheme(isDarkMode);
+  }, [isDarkMode, applyTheme]);
 
   useEffect(() => {
     if (session && config.project) {
@@ -1558,6 +1611,23 @@ export default function App() {
     );
   }
 
+  const showCompareSprint = activeTab === 'overview' || activeTab === 'report';
+  const darkModeToggle = (
+    <button
+      type="button"
+      onClick={toggleDarkMode}
+      title={isDarkMode ? 'เปลี่ยนเป็น Light Mode' : 'เปลี่ยนเป็น Dark Mode'}
+      aria-label={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+      className="w-10 h-10 border border-hairline rounded-sm bg-canvas-soft hover:border-hairline-strong transition-colors cursor-pointer inline-flex items-center justify-center shrink-0 active:scale-95 focus:outline-none"
+    >
+      {isDarkMode ? (
+        <LightbulbOff className="w-5 h-5 text-mute hover:text-ink transition-colors" />
+      ) : (
+        <Lightbulb className="w-5 h-5 text-warning transition-colors" />
+      )}
+    </button>
+  );
+
   return (
     <div className="min-h-screen bg-canvas-soft text-ink flex flex-col">
       <SeasonalEffect
@@ -1610,7 +1680,7 @@ export default function App() {
             onChange={handleTabChange}
             onAnimationComplete={handleTabAnimationComplete}
             className="hidden min-[1400px]:flex shrink-0 items-center gap-1 bg-canvas-soft p-1 rounded-pill-sm border border-hairline"
-            tabClassName="px-3 py-1.5 text-body-sm"
+            tabClassName="px-3.5 py-1.5 text-body-sm"
           />
 
           {/* Right Nav CTAs */}
@@ -1752,7 +1822,7 @@ export default function App() {
           </div>
 
           {/* Control Bar: Multi-Team Checkbox Selector + Primary Sprint + Compare Sprint + Dark Mode Toggle (Area Filter Removed) */}
-          <div className="mt-5 sm:mt-7 bg-canvas rounded-lg p-3.5 sm:p-4 shadow-level-3 flex flex-col sm:flex-row sm:items-end gap-3.5">
+          <div className="mt-5 sm:mt-7 bg-canvas rounded-lg p-3.5 sm:p-4 shadow-level-3 flex flex-col md:flex-row md:items-end gap-3.5">
             {/* 1. Multi-Team Checkbox Selector */}
             <div
               ref={teamDropdownRef}
@@ -1836,59 +1906,48 @@ export default function App() {
             </div>
 
             {/* 2. Primary Sprint Selector */}
-            <div className="flex-1 min-w-0">
-              <label className="block text-caption-mono uppercase text-ink font-medium mb-1.5">
-                2. SPRINT หลัก
-              </label>
-              <CustomDropdown
-                value={selectedIterationPath}
-                onChange={setSelectedIterationPath}
-                disabled={loadingIterations || iterations.length === 0}
-                options={iterations.map((it) => ({
-                  value: it.path,
-                  label: `${it.name}${it.timeFrame === 'current' ? ' ★ Current' : ''}`,
-                }))}
-                placeholder="เลือก Sprint หลัก"
-                className="w-full"
-              />
-            </div>
-
-            {/* 3. Compare Sprint Selector (Shown in Overview & Report) */}
-            {(activeTab === 'overview' || activeTab === 'report') && (
+            <div className="flex items-end gap-2.5 md:contents">
               <div className="flex-1 min-w-0">
-                <label className="block text-caption-mono uppercase text-mute mb-1.5">
-                  3. เทียบกับ SPRINT
+                <label className="block text-caption-mono uppercase text-ink font-medium mb-1.5">
+                  2. SPRINT หลัก
                 </label>
                 <CustomDropdown
-                  value={compareIterationPath}
-                  onChange={setCompareIterationPath}
+                  value={selectedIterationPath}
+                  onChange={setSelectedIterationPath}
                   disabled={loadingIterations || iterations.length === 0}
                   options={iterations.map((it) => ({
                     value: it.path,
-                    label: `${it.name}${it.timeFrame === 'current' ? ' (Current)' : ''}`,
+                    label: `${it.name}${it.timeFrame === 'current' ? ' ★ Current' : ''}`,
                   }))}
-                  placeholder="เลือก Sprint เทียบ"
+                  placeholder="เลือก Sprint หลัก"
                   className="w-full"
                 />
               </div>
-            )}
-
-            {/* Dark Mode Toggle */}
-            <div className="shrink-0 flex items-center justify-end sm:justify-start h-10">
-              <button
-                type="button"
-                onClick={toggleDarkMode}
-                title={isDarkMode ? 'เปลี่ยนเป็น Light Mode' : 'เปลี่ยนเป็น Dark Mode'}
-                aria-label={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                className="p-2 border border-hairline rounded-sm bg-canvas-soft hover:border-hairline-strong transition-colors cursor-pointer inline-flex items-center justify-center shrink-0 active:scale-95 focus:outline-none"
-              >
-                {isDarkMode ? (
-                  <LightbulbOff className="w-5 h-5 text-mute hover:text-ink transition-colors" />
-                ) : (
-                  <Lightbulb className="w-5 h-5 text-warning transition-colors" />
-                )}
-              </button>
+              {!showCompareSprint && darkModeToggle}
             </div>
+
+            {/* 3. Compare Sprint Selector (Shown in Overview & Report) */}
+            {showCompareSprint && (
+              <div className="flex items-end gap-2.5 md:contents">
+                <div className="flex-1 min-w-0">
+                  <label className="block text-caption-mono uppercase text-mute mb-1.5">
+                    3. เทียบกับ SPRINT
+                  </label>
+                  <CustomDropdown
+                    value={compareIterationPath}
+                    onChange={setCompareIterationPath}
+                    disabled={loadingIterations || iterations.length === 0}
+                    options={iterations.map((it) => ({
+                      value: it.path,
+                      label: `${it.name}${it.timeFrame === 'current' ? ' (Current)' : ''}`,
+                    }))}
+                    placeholder="เลือก Sprint เทียบ"
+                    className="w-full"
+                  />
+                </div>
+                {darkModeToggle}
+              </div>
+            )}
           </div>
         </div>
       </section>
