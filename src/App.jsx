@@ -1614,7 +1614,7 @@ export default function App() {
           />
 
           {/* Right Nav CTAs */}
-          <div className="xl:flex-1 flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 min-w-0">
+          <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
             {session.mode === 'csv' && (
               <>
                 <input
@@ -1627,9 +1627,9 @@ export default function App() {
                 <button
                   onClick={() => csvFileInputRef.current?.click()}
                   title="อัปโหลดไฟล์ CSV ใหม่"
-                  className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors"
+                  className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
                 >
-                  <Upload className="w-3.5 h-3.5 text-link" />
+                  <Upload className="w-3.5 h-3.5 text-link shrink-0" />
                   <span className="hidden lg:inline">Upload CSV</span>
                 </button>
               </>
@@ -1644,10 +1644,10 @@ export default function App() {
                 }}
                 disabled={loadingItems}
                 title="Refresh data from Azure Boards"
-                className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
               >
                 <RefreshCw
-                  className={`w-3.5 h-3.5 ${loadingItems ? 'animate-spin text-link' : ''}`}
+                  className={`w-3.5 h-3.5 shrink-0 ${loadingItems ? 'animate-spin text-link' : ''}`}
                 />
                 <span className="hidden lg:inline">Sync</span>
               </button>
@@ -1657,21 +1657,21 @@ export default function App() {
               type="button"
               onClick={() => setShowConfigModal(true)}
               title="ตั้งค่าระบบและปฏิทินวันหยุด (Holiday Calendar)"
-              className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas hover:bg-canvas-soft-2 text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas hover:bg-canvas-soft-2 text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
-              <Calendar className="w-3.5 h-3.5 text-link" />
+              <Calendar className="w-3.5 h-3.5 text-link shrink-0" />
               <span className="hidden lg:inline">ตั้งค่า / วันหยุด</span>
               {Object.keys(customHolidaysMap || {}).length > 0 && (
-                <span className="w-1.5 h-1.5 rounded-full bg-error" />
+                <span className="w-1.5 h-1.5 rounded-full bg-error shrink-0" />
               )}
             </button>
 
             <button
               onClick={handleLogout}
               title={`ล้างข้อมูลทั้งหมดและรีเซ็ตเซสชัน (${config.org}/${config.project})`}
-              className="h-8 sm:h-7 px-2.5 rounded-sm bg-primary text-on-primary hover:bg-ink/90 text-body-sm-strong inline-flex items-center gap-1.5 transition-colors"
+              className="h-8 sm:h-7 px-2.5 rounded-sm bg-primary text-on-primary hover:bg-ink/90 text-body-sm-strong inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden lg:inline">ล้างข้อมูล</span>
             </button>
           </div>
