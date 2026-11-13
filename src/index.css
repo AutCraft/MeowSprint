@@ -94,7 +94,8 @@
 
   html,
   body {
-    font-family: 'Geist', 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: 'Geist', 'Inter', 'IBM Plex Sans Thai', system-ui, -apple-system,
+      sans-serif;
     background-color: rgb(var(--color-canvas-soft));
     color: rgb(var(--color-ink));
     font-feature-settings: 'ss01', 'ss02';
@@ -103,8 +104,8 @@
   code,
   pre,
   .font-mono {
-    font-family: 'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular,
-      Menlo, Monaco, monospace;
+    font-family: 'Geist Mono', 'JetBrains Mono', 'IBM Plex Sans Thai',
+      ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
   }
 
   ::selection {
@@ -123,66 +124,66 @@
   .text-display-xl {
     font-size: 32px;
     font-weight: 600;
-    line-height: 36px;
-    letter-spacing: -1.4px;
+    line-height: 38px;
+    letter-spacing: -0.02em;
   }
   .text-display-lg {
     font-size: 24px;
     font-weight: 600;
-    line-height: 32px;
-    letter-spacing: -0.96px;
+    line-height: 34px;
+    letter-spacing: -0.02em;
   }
   .text-display-md {
     font-size: 20px;
     font-weight: 600;
-    line-height: 28px;
-    letter-spacing: -0.7px;
+    line-height: 30px;
+    letter-spacing: -0.015em;
   }
   .text-display-sm {
     font-size: 18px;
     font-weight: 600;
     line-height: 26px;
-    letter-spacing: -0.5px;
+    letter-spacing: -0.01em;
   }
 
   @media (min-width: 640px) {
     .text-display-xl {
       font-size: 40px;
-      line-height: 44px;
-      letter-spacing: -1.9px;
+      line-height: 46px;
+      letter-spacing: -0.025em;
     }
     .text-display-lg {
       font-size: 28px;
-      line-height: 36px;
-      letter-spacing: -1.1px;
+      line-height: 38px;
+      letter-spacing: -0.02em;
     }
     .text-display-md {
       font-size: 22px;
-      line-height: 30px;
-      letter-spacing: -0.85px;
+      line-height: 32px;
+      letter-spacing: -0.015em;
     }
     .text-display-sm {
       font-size: 20px;
       line-height: 28px;
-      letter-spacing: -0.6px;
+      letter-spacing: -0.01em;
     }
   }
 
   @media (min-width: 1024px) {
     .text-display-xl {
       font-size: 48px;
-      line-height: 48px;
-      letter-spacing: -2.4px;
+      line-height: 54px;
+      letter-spacing: -0.025em;
     }
     .text-display-lg {
       font-size: 32px;
-      line-height: 40px;
-      letter-spacing: -1.28px;
+      line-height: 42px;
+      letter-spacing: -0.02em;
     }
     .text-display-md {
       font-size: 24px;
-      line-height: 32px;
-      letter-spacing: -0.96px;
+      line-height: 34px;
+      letter-spacing: -0.015em;
     }
   }
 
@@ -195,41 +196,41 @@
   .text-body-md {
     font-size: 16px;
     font-weight: 400;
-    line-height: 24px;
+    line-height: 26px;
   }
   .text-body-md-strong {
     font-size: 16px;
     font-weight: 500;
-    line-height: 24px;
+    line-height: 26px;
   }
   .text-body-sm {
     font-size: 14px;
     font-weight: 400;
-    line-height: 20px;
-    letter-spacing: -0.28px;
+    line-height: 22px;
+    letter-spacing: 0px;
   }
   .text-body-sm-strong {
     font-size: 14px;
     font-weight: 500;
-    line-height: 20px;
-    letter-spacing: -0.28px;
+    line-height: 22px;
+    letter-spacing: 0px;
   }
   .text-caption {
     font-size: 12px;
     font-weight: 400;
-    line-height: 16px;
+    line-height: 18px;
   }
   .text-caption-mono {
-    font-family: 'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular,
-      Menlo, Monaco, monospace;
+    font-family: 'Geist Mono', 'JetBrains Mono', 'IBM Plex Sans Thai',
+      ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
     font-size: 12px;
     font-weight: 400;
-    line-height: 16px;
+    line-height: 18px;
     letter-spacing: 0px;
   }
   .text-code {
-    font-family: 'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular,
-      Menlo, Monaco, monospace;
+    font-family: 'Geist Mono', 'JetBrains Mono', 'IBM Plex Sans Thai',
+      ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
     font-size: 13px;
     font-weight: 400;
     line-height: 20px;
@@ -245,14 +246,14 @@
   }
 }
 
-/* Signature Vercel multi-stop mesh gradient — used ONLY at hero atmospheric scale */
+/* Signature multi-stop mesh gradient — used ONLY at hero atmospheric scale */
 .vercel-hero-mesh {
   background-image:
-    radial-gradient(at 18% 12%, rgba(0, 124, 240, 0.22) 0px, transparent 52%),
-    radial-gradient(at 48% 8%, rgba(0, 223, 216, 0.20) 0px, transparent 48%),
-    radial-gradient(at 76% 16%, rgba(121, 40, 202, 0.18) 0px, transparent 50%),
-    radial-gradient(at 88% 36%, rgba(255, 0, 128, 0.16) 0px, transparent 52%),
-    radial-gradient(at 32% 38%, rgba(249, 203, 40, 0.14) 0px, transparent 55%);
+    radial-gradient(at 18% 12%, rgba(247, 176, 134, 0.15) 0px, transparent 52%),
+    radial-gradient(at 48% 8%, rgba(247, 176, 134, 0.10) 0px, transparent 48%),
+    radial-gradient(at 76% 16%, rgba(161, 154, 185, 0.13) 0px, transparent 50%),
+    radial-gradient(at 88% 36%, rgba(161, 154, 185, 0.15) 0px, transparent 52%),
+    radial-gradient(at 32% 38%, rgba(249, 203, 40, 0.09) 0px, transparent 55%);
 }
 
 /* Subtle architectural grid lines for hero */

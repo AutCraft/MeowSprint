@@ -647,7 +647,7 @@ export default function LoginView({ onLoginSuccess }) {
       <footer className="py-4 px-4 text-center text-caption-mono text-mute border-t border-hairline bg-canvas flex flex-wrap items-center justify-center gap-2.5">
         <span>ข้อมูล CSV และ Token จะถูกประมวลผลบนเบราว์เซอร์ของคุณอย่างปลอดภัย</span>
         <span className="px-2 py-0.5 rounded-full bg-link-bg-soft/70 text-link-deep text-caption-mono font-semibold border border-link/30">
-          Beta 1.0
+          Beta 1.1
         </span>
       </footer>
     </div>

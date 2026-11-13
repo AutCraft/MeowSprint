@@ -599,20 +599,68 @@ export default function AIChatBot({
       }
     }
 
-    // Sort cards: prioritize current sprint first, then active/delayed/review, then descending ID
-    const sortedCards = [...combinedItems].sort((a, b) => {
-      const aCur = a.iterationPath?.includes(iterationName) ? 1 : 0;
-      const bCur = b.iterationPath?.includes(iterationName) ? 1 : 0;
-      if (aCur !== bCur) return bCur - aCur;
+    // Build sprint distance map relative to current sprint so we can prioritize ±5 sprints
+    const orderedIterations = [...(allIterations || [])].sort((a, b) =>
+      String(a.startDate || a.path || '').localeCompare(
+        String(b.startDate || b.path || '')
+      )
+    );
+    const currentIterIdx = orderedIterations.findIndex(
+      (it) =>
+        (iteration?.path && it.path === iteration.path) ||
+        (iterationName && it.name === iterationName)
+    );
+    const iterDistanceByPath = new Map();
+    if (currentIterIdx >= 0) {
+      orderedIterations.forEach((it, idx) => {
+        const dist = Math.abs(idx - currentIterIdx);
+        if (it.path) iterDistanceByPath.set(it.path, dist);
+        if (it.name) iterDistanceByPath.set(it.name, dist);
+      });
+    }
+
+    const getCardSprintDistance = (c) => {
+      if (
+        (iteration?.path && c.iterationPath === iteration.path) ||
+        (iterationName && c.iterationPath?.split('\\').pop() === iterationName)
+      ) {
+        return 0;
+      }
+      if (c.iterationPath && iterDistanceByPath.has(c.iterationPath)) {
+        return iterDistanceByPath.get(c.iterationPath);
+      }
+      const shortName = c.iterationPath?.split('\\').pop();
+      if (shortName && iterDistanceByPath.has(shortName)) {
+        return iterDistanceByPath.get(shortName);
+      }
+      return currentIterIdx >= 0 ? 999 : 1;
+    };
+
+    // Keep cards within ±5 sprints when iteration order is known, sorted closest-sprint first
+    const scopedCards =
+      currentIterIdx >= 0
+        ? combinedItems.filter((c) => getCardSprintDistance(c) <= 5)
+        : combinedItems;
+
+    const sortedCards = [...scopedCards].sort((a, b) => {
+      const distDiff = getCardSprintDistance(a) - getCardSprintDistance(b);
+      if (distDiff !== 0) return distDiff;
       const aDone = DONE_STATES.has(a.state) ? 0 : 1;
       const bDone = DONE_STATES.has(b.state) ? 0 : 1;
       if (aDone !== bDone) return bDone - aDone;
       return (b.id || 0) - (a.id || 0);
     });
 
-    // Deep detailed card cards including Description, Acceptance Criteria, Parent/Child hierarchy, and dates
-    const cardDetailBlocks = sortedCards.slice(0, 400).map((c) => {
-      const isCurrentSprintCard = c.iterationPath?.includes(iterationName);
+    // Fit current sprint in detail + ±5 neighboring sprints in compact 1-line format within ~55KB
+    const MAX_CONTEXT_CARDS = 600;
+    const MAX_CARD_CONTEXT_CHARS = 55000;
+    const cardBlocks = [];
+    let cardContextChars = 0;
+
+    for (const c of sortedCards) {
+      if (cardBlocks.length >= MAX_CONTEXT_CARDS) break;
+      const sprintDist = getCardSprintDistance(c);
+      const isCurrentSprintCard = sprintDist === 0;
       const typeMeta = getWorkItemTypeMeta(c.type);
       const owner = c.assignedTo?.name || 'Unassigned';
       const iterShort = c.iterationPath ? c.iterationPath.split('\\').pop() : iterationName;
@@ -620,54 +668,73 @@ export default function AIChatBot({
       const prInfo = c.hasPr ? `[PR:${c.prCount || 1}]` : '';
       const delayInfo = c.delayStatus === 'overdue' ? `[Overdue ${c.delayDays || 0}d]` : '';
 
-      const parentItem = c.parentId ? itemMap.get(Number(c.parentId)) : null;
-      const parentStr = c.parentId
-        ? `Parent: #${c.parentId}${parentItem?.title ? ` (${parentItem.title})` : ''}`
-        : '';
-      const childIds = childMap.get(Number(c.id)) || [];
-      const childrenStr = childIds.length > 0 ? `Children: [${childIds.map(cid => `#${cid}`).join(', ')}]` : '';
-
-      const dates = [];
-      if (c.startDate || c.rawStartDate) dates.push(`Start: ${(c.startDate || c.rawStartDate).slice(0, 10)}`);
-      if (c.dueDate || c.finishDate || c.rawFinishDate) dates.push(`Due: ${(c.dueDate || c.finishDate || c.rawFinishDate).slice(0, 10)}`);
-      if (c.closedDate) dates.push(`Closed: ${c.closedDate.slice(0, 10)}`);
-      const dateStr = dates.length > 0 ? `Dates: ${dates.join(', ')}` : '';
-
-      const tagsStr = Array.isArray(c.tags) && c.tags.length > 0 ? `Tags: ${c.tags.join(', ')}` : '';
-      const extraMeta = [];
-      if (c.priority) extraMeta.push(`Priority: ${c.priority}`);
-      if (c.severity) extraMeta.push(`Severity: ${c.severity}`);
-      if (c.activity) extraMeta.push(`Activity: ${c.activity}`);
-      if (c.testResult) extraMeta.push(`TestResult: ${c.testResult}`);
-      const extraMetaStr = extraMeta.join(' | ');
-
-      const header = `### #${c.id} [${typeMeta.label || c.type}] ${c.title}`;
-      const metaLine = [
-        `State: ${c.state}${prInfo ? ` ${prInfo}` : ''}${delayInfo ? ` ${delayInfo}` : ''}`,
-        `Assignee: ${owner}`,
-        `Sprint: ${iterShort}${areaShort ? ` | Team: ${areaShort}` : ''}`,
-        `Effort: Plan ${formatNumber(c.plannedEffort || 0)}h / Act ${formatNumber(c.actualEffort || 0)}h / Rem ${formatNumber(c.remainingWork || 0)}h`,
-        parentStr,
-        childrenStr,
-        dateStr,
-        tagsStr,
-        extraMetaStr,
-      ].filter(Boolean).join(' | ');
-
-      let details = '';
+      let block;
       if (isCurrentSprintCard) {
-        if (c.description) {
-          const cleanDesc = c.description.length > 400 ? c.description.slice(0, 400) + '...' : c.description;
-          details += `\nDescription: ${cleanDesc}`;
+        const parentItem = c.parentId ? itemMap.get(Number(c.parentId)) : null;
+        const parentStr = c.parentId
+          ? `Parent: #${c.parentId}${parentItem?.title ? ` (${parentItem.title})` : ''}`
+          : '';
+        const childIds = childMap.get(Number(c.id)) || [];
+        const childrenStr = childIds.length > 0 ? `Children: [${childIds.map(cid => `#${cid}`).join(', ')}]` : '';
+
+        const dates = [];
+        if (c.startDate || c.rawStartDate) dates.push(`Start: ${(c.startDate || c.rawStartDate).slice(0, 10)}`);
+        if (c.dueDate || c.finishDate || c.rawFinishDate) dates.push(`Due: ${(c.dueDate || c.finishDate || c.rawFinishDate).slice(0, 10)}`);
+        if (c.closedDate) dates.push(`Closed: ${c.closedDate.slice(0, 10)}`);
+        const dateStr = dates.length > 0 ? `Dates: ${dates.join(', ')}` : '';
+
+        const tagsStr = Array.isArray(c.tags) && c.tags.length > 0 ? `Tags: ${c.tags.join(', ')}` : '';
+        const extraMeta = [];
+        if (c.priority) extraMeta.push(`Priority: ${c.priority}`);
+        if (c.severity) extraMeta.push(`Severity: ${c.severity}`);
+        if (c.activity) extraMeta.push(`Activity: ${c.activity}`);
+        if (c.testResult) extraMeta.push(`TestResult: ${c.testResult}`);
+        const extraMetaStr = extraMeta.join(' | ');
+
+        const header = `### #${c.id} [${typeMeta.label || c.type}] ${c.title}`;
+        const metaLine = [
+          `State: ${c.state}${prInfo ? ` ${prInfo}` : ''}${delayInfo ? ` ${delayInfo}` : ''}`,
+          `Assignee: ${owner}`,
+          `Sprint: ${iterShort}${areaShort ? ` | Team: ${areaShort}` : ''}`,
+          `Effort: Plan ${formatNumber(c.plannedEffort || 0)}h / Act ${formatNumber(c.actualEffort || 0)}h / Rem ${formatNumber(c.remainingWork || 0)}h`,
+          parentStr,
+          childrenStr,
+          dateStr,
+          tagsStr,
+          extraMetaStr,
+        ].filter(Boolean).join(' | ');
+
+        let details = '';
+        if (cardContextChars < MAX_CARD_CONTEXT_CHARS * 0.55) {
+          if (c.description) {
+            const cleanDesc = c.description.length > 200 ? c.description.slice(0, 200) + '...' : c.description;
+            details += `\nDescription: ${cleanDesc}`;
+          }
+          if (c.acceptanceCriteria) {
+            const cleanAc = c.acceptanceCriteria.length > 150 ? c.acceptanceCriteria.slice(0, 150) + '...' : c.acceptanceCriteria;
+            details += `\nAcceptance Criteria: ${cleanAc}`;
+          }
         }
-        if (c.acceptanceCriteria) {
-          const cleanAc = c.acceptanceCriteria.length > 300 ? c.acceptanceCriteria.slice(0, 300) + '...' : c.acceptanceCriteria;
-          details += `\nAcceptance Criteria: ${cleanAc}`;
-        }
+        block = `${header}\n${metaLine}${details}`;
+      } else {
+        // Compact 1-line summary for ±5 neighboring sprints so all ±5 sprints fit comfortably
+        const parentTag = c.parentId ? ` | Parent:#${c.parentId}` : '';
+        block = `- #${c.id} [${typeMeta.label || c.type}] ${c.title} | ${c.state}${prInfo ? ` ${prInfo}` : ''}${delayInfo ? ` ${delayInfo}` : ''} | ${owner} | ${iterShort} | ${formatNumber(c.plannedEffort || 0)}h/${formatNumber(c.actualEffort || 0)}h${parentTag}`;
       }
 
-      return `${header}\n${metaLine}${details}`;
-    }).join('\n\n');
+      if (cardBlocks.length > 0 && cardContextChars + block.length > MAX_CARD_CONTEXT_CHARS) {
+        break;
+      }
+      cardBlocks.push(block);
+      cardContextChars += block.length + 1;
+    }
+
+    if (cardBlocks.length < scopedCards.length) {
+      cardBlocks.push(
+        `... (แสดงรายละเอียด ${cardBlocks.length} จาก ${scopedCards.length} ใบในช่วง ±5 Sprint)`
+      );
+    }
+    const cardDetailBlocks = cardBlocks.join('\n');
 
     return [
       `=== ข้อมูลภาพรวม Workspace & โปรเจกต์ ===`,

@@ -1,13 +1,15 @@
 # MeowSprint 🐱✨
 
 <div align="center">
-  <img src="./src/img/Logo.png" alt="MeowSprint Logo" width="160" />
+  <img src="./src/img/Banner.png" alt="MeowSprint Banner" width="100%" />
+  <br /><br />
+  <img src="./src/img/Logo.png" alt="MeowSprint Logo" width="140" />
   <br />
   <h3>Modern, Fast & Elegant Azure DevOps Sprint Management Dashboard</h3>
   <p>แดชบอร์ดบริหารจัดการ Sprint และติดตามสถานะงานบน Azure DevOps (รองรับโหมด Access Code, อัปโหลด CSV และเชื่อมต่อ API)<br/>ใช้งานง่าย สวยงาม วิเคราะห์รอบ Sprint, ตารางงานทีม, วันหยุด, Workload รายบุคคล, Pull Requests และ AI Assistant เจาะลึกได้ในที่เดียว</p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-Beta_1.0-blue?style=flat-square" alt="Beta 1.0" />
+    <img src="https://img.shields.io/badge/Version-Beta_1.1-blue?style=flat-square" alt="Beta 1.1" />
     <img src="https://img.shields.io/badge/React-18.3.1-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React" />
     <img src="https://img.shields.io/badge/Vite-5.4.21-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
     <img src="https://img.shields.io/badge/Tailwind_CSS-3.4.14-06B6D4?style=flat-square&logo=tailwind-css&logoColor=white" alt="Tailwind CSS" />
@@ -153,7 +155,7 @@ MeowSprint/
 │   ├── index.css                 # Custom Tailwind Styles, Pop Animations & Print Rules
 │   └── main.jsx                  # React Entry Point
 ├── .env.example                  # ตัวอย่างการกำหนดค่า Environment Variables
-├── package.json                  # Dependencies และ Scripts (v1.0.0-beta.1)
+├── package.json                  # Dependencies และ Scripts (v1.1.0-beta.1)
 ├── tailwind.config.js            # การตั้งค่าธีม โทนสี และฟอนต์
 ├── vite.config.js                # การตั้งค่า Vite และ Hot-sync .env API Middleware
 └── vercel.json                   # การตั้งค่า Deploy Serverless บน Vercel

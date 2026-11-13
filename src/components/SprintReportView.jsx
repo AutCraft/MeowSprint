@@ -3,6 +3,7 @@ import {
   Copy,
   Check,
   Printer,
+  Download,
   CheckCircle2,
   Clock,
   AlertCircle,
@@ -836,6 +837,7 @@ export default function SprintReportView({
   items = [],
   teamDaysOff = [],
   compareSprintData = null,
+  onExportCsv = null,
 }) {
   const [copiedType, setCopiedType] = useState(null); // 'chat' | 'md' | null
   const [showRawText, setShowRawText] = useState(false);
@@ -1149,6 +1151,18 @@ export default function SprintReportView({
             <Printer className="w-4 h-4" />
             <span>พิมพ์ / PDF</span>
           </button>
+
+          {onExportCsv && (
+            <button
+              onClick={onExportCsv}
+              disabled={items.length === 0}
+              title="Export ข้อมูลทั้งหมดของทีมพร้อมสรุปโดยสังเขป (CSV)"
+              className="h-9 px-3 sm:px-3.5 rounded-pill bg-canvas hover:bg-canvas-soft-2 text-ink border border-hairline text-body-sm inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <Download className="w-4 h-4" />
+              <span>Export CSV</span>
+            </button>
+          )}
 
           <button
             onClick={() => handleCopy('chat')}

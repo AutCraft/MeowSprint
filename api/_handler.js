@@ -148,31 +148,104 @@ async function fetchPublicHolidays() {
   return cachedHolidaysPromise;
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function mapWithConcurrency(items, concurrency, fn) {
+  if (!items || items.length === 0) return [];
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const idx = nextIndex++;
+        results[idx] = await fn(items[idx], idx);
+      }
+    })
+  );
+  return results;
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 45000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function formatAiUpstreamError(status, data, providerLabel = 'AI') {
+  const upstreamMsg =
+    typeof data?.error === 'string'
+      ? data.error
+      : data?.error?.message || data?.message || data?.detail || '';
+  if (upstreamMsg) return upstreamMsg;
+
+  if (status === 524 || status === 504 || status === 408) {
+    return `${providerLabel} Gateway Timeout (${status}): ผู้ให้บริการ AI ตอบสนองช้าเกินกำหนด กรุณาลองใหม่อีกครั้ง หรือเปลี่ยน Provider/Model ในตั้งค่า AI`;
+  }
+  if (status === 502 || status === 503) {
+    return `${providerLabel} ไม่พร้อมใช้งานชั่วคราว (${status}) กรุณาลองใหม่อีกครั้ง`;
+  }
+  if (status === 429) {
+    return `${providerLabel} ถูกจำกัดคำขอชั่วคราว (429 Rate Limit) กรุณารอสักครู่แล้วลองใหม่อีกครั้ง`;
+  }
+  if (status === 401 || status === 403) {
+    return `${providerLabel} API Key ไม่ถูกต้องหรือไม่มีสิทธิ์เข้าถึง (${status}) กรุณาตรวจสอบ API Key`;
+  }
+  return `${providerLabel} API Error (${status}): กรุณาตรวจสอบ API Key หรือ Model`;
+}
+
 function createAdoRequestHelpers({ org, project, pat }) {
   const authHeader = 'Basic ' + Buffer.from(':' + pat).toString('base64');
 
   const adoFetch = async (url, options = {}) => {
-    const res = await fetch(url, {
-      ...options,
-      headers: {
-        Authorization: authHeader,
-        'Content-Type': 'application/json',
-        ...(options.headers || {}),
-      },
-    });
+    const maxRetries = 3;
+    let res;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      res = await fetch(url, {
+        ...options,
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': 'application/json',
+          ...(options.headers || {}),
+        },
+      });
+      if ((res.status === 429 || res.status === 503) && attempt < maxRetries) {
+        const retryAfterHeader = res.headers.get('retry-after');
+        const retryAfterSec = Number(retryAfterHeader);
+        const delayMs =
+          Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? Math.min(retryAfterSec, 10) * 1000
+            : Math.min(1000 * 2 ** attempt, 8000);
+        await sleep(delayMs);
+        continue;
+      }
+      break;
+    }
+
     if (!res.ok) {
       const text = await res.text();
+      let err;
       if (res.status === 401 || res.status === 203 || res.status === 403) {
-        throw new Error(
+        err = new Error(
           `ไม่สามารถยืนยันตัวตนกับ Azure DevOps ได้ (${res.status}) กรุณาตรวจสอบ Organization, Project หรือ Personal Access Token (PAT)`
         );
-      }
-      if (res.status === 404) {
-        throw new Error(
+      } else if (res.status === 404) {
+        err = new Error(
           `ไม่พบข้อมูล Organization "${org}" หรือ Project "${project}" บน Azure DevOps (404)`
         );
+      } else if (res.status === 429) {
+        err = new Error(
+          `Azure DevOps API ถูกจำกัดคำขอชั่วคราว (429 Too Many Requests) กรุณารอสักครู่แล้วกด Sync ใหม่อีกครั้ง`
+        );
+      } else {
+        err = new Error(`Azure DevOps API error (${res.status}): ${text}`);
       }
-      throw new Error(`Azure DevOps API error (${res.status}): ${text}`);
+      err.status = res.status;
+      throw err;
     }
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
@@ -183,7 +256,7 @@ function createAdoRequestHelpers({ org, project, pat }) {
     return res.json();
   };
 
-  // Fetch work items in chunks of 200
+  // Fetch work items in chunks of 200 with bounded concurrency to avoid ADO 429 rate limits
   const fetchWorkItemsByIds = async (ids) => {
     if (!ids || ids.length === 0) return [];
     const uniqueIds = [...new Set(ids)];
@@ -191,13 +264,11 @@ function createAdoRequestHelpers({ org, project, pat }) {
     for (let i = 0; i < uniqueIds.length; i += 200) {
       chunks.push(uniqueIds.slice(i, i + 200));
     }
-    const results = await Promise.all(
-      chunks.map(async (chunk) => {
-        const url = `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/wit/workitems?ids=${chunk.join(',')}&$expand=all&api-version=7.1`;
-        const data = await adoFetch(url);
-        return data.value || [];
-      })
-    );
+    const results = await mapWithConcurrency(chunks, 3, async (chunk) => {
+      const url = `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/wit/workitems?ids=${chunk.join(',')}&$expand=all&api-version=7.1`;
+      const data = await adoFetch(url);
+      return data.value || [];
+    });
     return results.flat();
   };
 
@@ -976,7 +1047,7 @@ export async function handleApiRequest(req, res) {
       if (effectiveProvider === 'claude') {
         const targetUrl =
           effectiveEndpoint || 'https://api.anthropic.com/v1/messages';
-        const upstreamRes = await fetch(targetUrl, {
+        const upstreamRes = await fetchWithTimeout(targetUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -999,10 +1070,7 @@ export async function handleApiRequest(req, res) {
         const data = await upstreamRes.json().catch(() => ({}));
         if (!upstreamRes.ok) {
           sendJson(res, upstreamRes.status, {
-            error:
-              data.error?.message ||
-              data.message ||
-              `Claude API Error (${upstreamRes.status}): กรุณาตรวจสอบ Claude API Key หรือ Model`,
+            error: formatAiUpstreamError(upstreamRes.status, data, 'Claude'),
           });
           return;
         }
@@ -1062,7 +1130,7 @@ export async function handleApiRequest(req, res) {
           });
         }
 
-        const upstreamRes = await fetch(targetUrl, {
+        const upstreamRes = await fetchWithTimeout(targetUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1079,9 +1147,7 @@ export async function handleApiRequest(req, res) {
         const data = await upstreamRes.json().catch(() => ({}));
         if (!upstreamRes.ok) {
           sendJson(res, upstreamRes.status, {
-            error:
-              data.error?.message ||
-              `Gemini API Error (${upstreamRes.status}): กรุณาตรวจสอบ Gemini API Key และ Model`,
+            error: formatAiUpstreamError(upstreamRes.status, data, 'Gemini'),
           });
           return;
         }
@@ -1136,7 +1202,7 @@ export async function handleApiRequest(req, res) {
       };
 
       const isGemmaModel = (effectiveModel || '').toLowerCase().includes('gemma');
-      let upstreamRes = await fetch(chatEndpoint, {
+      let upstreamRes = await fetchWithTimeout(chatEndpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -1147,7 +1213,7 @@ export async function handleApiRequest(req, res) {
 
       // Fallback without system role if 400 Bad Request returned
       if (!upstreamRes.ok && upstreamRes.status === 400 && !isGemmaModel) {
-        upstreamRes = await fetch(chatEndpoint, {
+        upstreamRes = await fetchWithTimeout(chatEndpoint, {
           method: 'POST',
           headers,
           body: JSON.stringify({
@@ -1159,14 +1225,9 @@ export async function handleApiRequest(req, res) {
 
       const data = await upstreamRes.json().catch(() => ({}));
       if (!upstreamRes.ok) {
-        const errMsg =
-          typeof data.error === 'string'
-            ? data.error
-            : data.error?.message ||
-              data.message ||
-              data.detail ||
-              `AI API Error (${upstreamRes.status}): กรุณาตรวจสอบ API Key หรือ Model`;
-        sendJson(res, upstreamRes.status, { error: errMsg });
+        sendJson(res, upstreamRes.status, {
+          error: formatAiUpstreamError(upstreamRes.status, data, 'AI'),
+        });
         return;
       }
 
@@ -1180,8 +1241,11 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 200, { reply: replyText });
       return;
     } catch (aiErr) {
-      sendJson(res, 500, {
-        error: aiErr.message || 'ไม่สามารถเชื่อมต่อกับ AI Endpoint ที่ระบุได้',
+      const isTimeout = aiErr?.name === 'AbortError';
+      sendJson(res, isTimeout ? 504 : 500, {
+        error: isTimeout
+          ? 'AI Gateway Timeout (504): ผู้ให้บริการ AI ตอบสนองช้าเกินกำหนด กรุณาลองใหม่อีกครั้ง หรือเปลี่ยน Provider/Model ในตั้งค่า AI'
+          : aiErr.message || 'ไม่สามารถเชื่อมต่อกับ AI Endpoint ที่ระบุได้',
       });
       return;
     }
@@ -1314,45 +1378,43 @@ export async function handleApiRequest(req, res) {
         return;
       }
 
-      // Fetch AreaPaths, Capacities, and DaysOff across all selected teams in parallel
-      const perTeamMeta = await Promise.all(
-        teamList.map(async (tName) => {
-          // Resolve team-specific iterationId if multiple teams are selected
-          let resolvedIterId = iterationId;
-          if (teamList.length > 1 || !resolvedIterId) {
-            const tIters = await adoFetch(
-              `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(tName)}/_apis/work/teamsettings/iterations?api-version=7.1`
-            ).catch(() => ({ value: [] }));
-            const matched = (tIters.value || []).find(
-              (x) => x.path === iterationPath || x.name === iterationPath.split('\\').pop()
-            );
-            if (matched?.id) resolvedIterId = matched.id;
-          }
+      // Fetch AreaPaths, Capacities, and DaysOff across selected teams with bounded concurrency
+      const perTeamMeta = await mapWithConcurrency(teamList, 3, async (tName) => {
+        // Resolve team-specific iterationId if multiple teams are selected (not needed for allSprints)
+        let resolvedIterId = allSprints ? '' : iterationId;
+        if (!allSprints && (teamList.length > 1 || !resolvedIterId)) {
+          const tIters = await adoFetch(
+            `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(tName)}/_apis/work/teamsettings/iterations?api-version=7.1`
+          ).catch(() => ({ value: [] }));
+          const matched = (tIters.value || []).find(
+            (x) => x.path === iterationPath || x.name === iterationPath.split('\\').pop()
+          );
+          if (matched?.id) resolvedIterId = matched.id;
+        }
 
-          const [fieldData, capData, daysOffData] = await Promise.all([
-            adoFetch(
-              `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(tName)}/_apis/work/teamsettings/teamfieldvalues?api-version=7.1`
-            ).catch(() => ({ values: [] })),
-            resolvedIterId
-              ? adoFetch(
-                  `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(tName)}/_apis/work/teamsettings/iterations/${encodeURIComponent(resolvedIterId)}/capacities?api-version=7.1`
-                ).catch(() => ({ teamMembers: [] }))
-              : Promise.resolve({ teamMembers: [] }),
-            resolvedIterId
-              ? adoFetch(
-                  `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(tName)}/_apis/work/teamsettings/iterations/${encodeURIComponent(resolvedIterId)}/teamdaysoff?api-version=7.1`
-                ).catch(() => ({ daysOff: [] }))
-              : Promise.resolve({ daysOff: [] }),
-          ]);
+        const [fieldData, capData, daysOffData] = await Promise.all([
+          adoFetch(
+            `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(tName)}/_apis/work/teamsettings/teamfieldvalues?api-version=7.1`
+          ).catch(() => ({ values: [] })),
+          resolvedIterId
+            ? adoFetch(
+                `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(tName)}/_apis/work/teamsettings/iterations/${encodeURIComponent(resolvedIterId)}/capacities?api-version=7.1`
+              ).catch(() => ({ teamMembers: [] }))
+            : Promise.resolve({ teamMembers: [] }),
+          resolvedIterId
+            ? adoFetch(
+                `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/${encodeURIComponent(tName)}/_apis/work/teamsettings/iterations/${encodeURIComponent(resolvedIterId)}/teamdaysoff?api-version=7.1`
+              ).catch(() => ({ daysOff: [] }))
+            : Promise.resolve({ daysOff: [] }),
+        ]);
 
-          return {
-            teamName: tName,
-            areaPaths: fieldData.values || [],
-            teamMembers: capData.teamMembers || [],
-            daysOff: daysOffData.daysOff || [],
-          };
-        })
-      );
+        return {
+          teamName: tName,
+          areaPaths: fieldData.values || [],
+          teamMembers: capData.teamMembers || [],
+          daysOff: daysOffData.daysOff || [],
+        };
+      });
 
       const allAreaPaths = perTeamMeta.flatMap((m) => m.areaPaths);
       let areaClause = '';
@@ -1515,12 +1577,10 @@ export async function handleApiRequest(req, res) {
           `https://dev.azure.com/${encodeURIComponent(org)}/_apis/projects/${encodeURIComponent(project)}?api-version=7.1`
         ),
         teamList.length > 0
-          ? Promise.all(
-              teamList.map((tName) =>
-                adoFetch(
-                  `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/teams/${encodeURIComponent(tName)}/members?api-version=7.1`
-                ).catch(() => ({ value: [] }))
-              )
+          ? mapWithConcurrency(teamList, 3, (tName) =>
+              adoFetch(
+                `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/teams/${encodeURIComponent(tName)}/members?api-version=7.1`
+              ).catch(() => ({ value: [] }))
             )
           : Promise.resolve([]),
         adoFetch(
@@ -1567,9 +1627,11 @@ export async function handleApiRequest(req, res) {
         teamMatchedPrs.length > 0 ? teamMatchedPrs : allPrs
       ).slice(0, 40);
 
-      // Fetch Policy Evaluations, PR Statuses, and Work Item refs for each PR in parallel
-      const prDetailsList = await Promise.all(
-        filteredPrs.map(async (pr) => {
+      // Fetch Policy Evaluations, PR Statuses, and Work Item refs for each PR with bounded concurrency
+      const prDetailsList = await mapWithConcurrency(
+        filteredPrs,
+        4,
+        async (pr) => {
           const artifactId = `vstfs:///CodeReview/CodeReviewId/${projectId}/${pr.pullRequestId}`;
           const repoId = pr.repository?.id;
           const [policiesData, statusesData, wiRefsData] =
@@ -1597,7 +1659,7 @@ export async function handleApiRequest(req, res) {
             statuses: statusesData.value || [],
             workItemRefs: wiRefsData.value || [],
           };
-        })
+        }
       );
 
       // Collect all buildIds and workItemIds to batch fetch
@@ -1874,7 +1936,7 @@ export async function handleApiRequest(req, res) {
     sendJson(res, 404, { error: 'API route not found' });
   } catch (err) {
     console.error('API Error:', err);
-    sendJson(res, 500, {
+    sendJson(res, err.status || 500, {
       error: err.message || 'Internal Server Error',
     });
   }

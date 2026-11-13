@@ -9,7 +9,6 @@ import {
   ChevronRight,
   Layers,
   Users,
-  Download,
   Upload,
   AlertCircle,
   AlertTriangle,
@@ -63,6 +62,7 @@ import {
 } from './utils/workItemHelpers.js';
 import { parseWorkItemsFromCsv } from './utils/csvParser.js';
 import logoImg from './img/Logo.png';
+import SeasonalEffect from './components/SeasonalEffect.jsx';
 
 /**
  * SVG Donut Chart component following the MeowSprint Design System
@@ -1261,6 +1261,78 @@ export default function App() {
   };
 
   const handleExportCsv = () => {
+    const exportItems = sprintData.items || [];
+    if (exportItems.length === 0) return;
+
+    const escapeCsv = (val) => {
+      const str = String(val ?? '');
+      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+    const csvRow = (cols) => cols.map(escapeCsv).join(',');
+
+    const overdueCount = exportItems.filter(
+      (it) => it.delayStatus === 'overdue'
+    ).length;
+    const sprintPeriod = currentIterationObj
+      ? `${formatDateShort(currentIterationObj.startDate)} - ${formatDateShort(currentIterationObj.finishDate)}`
+      : '-';
+
+    const summaryLines = [
+      csvRow(['=== สรุปโดยสังเขป (MeowSprint Team Summary) ===']),
+      csvRow(['Project', `${config.org ? `${config.org} / ` : ''}${config.project}`]),
+      csvRow(['ทีมที่เลือก', selectedTeamLabel]),
+      csvRow(['Sprint', currentIterationObj?.name || '-']),
+      csvRow(['ช่วงเวลา Sprint', sprintPeriod]),
+      csvRow(['วันที่ Export', new Date().toLocaleString('th-TH')]),
+      csvRow([]),
+      csvRow(['ภาพรวมการ์ดงาน', 'จำนวน', 'หมายเหตุ']),
+      csvRow(['การ์ดทั้งหมด (Total)', analytics.total, `อัตราสำเร็จ ${analytics.completionRate || 0}%`]),
+      csvRow(['เสร็จแล้ว (Done)', analytics.doneCount, '']),
+      csvRow(['รอรีวิว / PR (Review)', analytics.reviewCount, '']),
+      csvRow(['กำลังทำ (In Progress)', analytics.inProgressOnlyCount, '']),
+      csvRow(['รอดำเนินการ (To Do)', analytics.todoCount, '']),
+      csvRow(['การ์ดล่าช้า (Overdue)', overdueCount, '']),
+      csvRow(['การ์ดข้อมูลไม่ครบ (Incomplete)', analytics.incompleteItems?.length || 0, '']),
+      csvRow([]),
+      csvRow(['ภาพรวมชั่วโมงงาน (Effort)', 'ชั่วโมง (h)']),
+      csvRow(['Planned Effort', formatNumber(analytics.plannedEffort)]),
+      csvRow(['Actual Effort', formatNumber(analytics.actualEffort)]),
+      csvRow(['Remaining Work', formatNumber(analytics.remainingWork)]),
+      csvRow([]),
+      csvRow(['=== สรุปแยกตามประเภทงาน (By Type) ===']),
+      csvRow(['Type', 'Total', 'Done', 'Active', 'To Do', 'Planned (h)', 'Actual (h)']),
+      ...(analytics.byType || []).map((t) =>
+        csvRow([
+          t.type,
+          t.total,
+          t.done,
+          t.active,
+          t.todo,
+          formatNumber(t.plannedEffort),
+          formatNumber(t.actualEffort),
+        ])
+      ),
+      csvRow([]),
+      csvRow(['=== สรุปภาระงานรายบุคคล (Team Workload) ===']),
+      csvRow(['สมาชิก', 'ทั้งหมด', 'เสร็จแล้ว', 'กำลังทำ', 'รอทำ', 'Planned (h)', 'Actual (h)']),
+      ...(analytics.assignees || []).map((m) =>
+        csvRow([
+          m.name,
+          m.total,
+          m.done,
+          m.active,
+          m.todo,
+          formatNumber(m.plannedEffort),
+          formatNumber(m.actualEffort),
+        ])
+      ),
+      csvRow([]),
+      csvRow([`=== รายการงานทั้งหมดของทีม (${exportItems.length} ใบ) ===`]),
+    ];
+
     const headers = [
       'ID',
       'Type',
@@ -1285,15 +1357,9 @@ export default function App() {
       'IterationPath',
       'URL',
     ];
-    const escapeCsv = (val) => {
-      const str = String(val ?? '');
-      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-        return `"${str.replace(/"/g, '""')}"`;
-      }
-      return str;
-    };
-    const rows = filteredItems.map((it) =>
-      [
+
+    const rows = exportItems.map((it) =>
+      csvRow([
         it.id,
         it.type,
         it.state,
@@ -1302,7 +1368,7 @@ export default function App() {
         it.assignedTo?.uniqueName || it.assignedTo?.email || '',
         it.delayStatus || '',
         it.delayDays ?? '',
-        it.tags || '',
+        Array.isArray(it.tags) ? it.tags.join(', ') : it.tags || '',
         it.plannedEffort ?? 0,
         it.actualEffort ?? 0,
         it.remainingWork ?? 0,
@@ -1316,16 +1382,23 @@ export default function App() {
         it.areaPath || '',
         it.iterationPath || '',
         it.webUrl || '',
-      ]
-        .map(escapeCsv)
-        .join(',')
+      ])
     );
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+
+    const csvContent =
+      '\uFEFF' + [...summaryLines, headers.map(escapeCsv).join(','), ...rows].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `sprint-summary-${(selectedTeams[0] || 'team').replace(/\s+/g, '_')}-${(currentIterationObj?.name || 'sprint').replace(/\s+/g, '_')}.csv`;
+    const safeTeamName = (selectedTeamLabel || 'team')
+      .replace(/[^\wก-๙-]+/g, '_')
+      .slice(0, 40);
+    const safeSprintName = (currentIterationObj?.name || 'sprint').replace(
+      /[^\wก-๙-]+/g,
+      '_'
+    );
+    a.download = `sprint-summary-${safeTeamName}-${safeSprintName}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -1486,27 +1559,43 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-canvas-soft text-ink flex flex-col">
+      <SeasonalEffect
+        ready={
+          !loadingTeams &&
+          !loadingItems &&
+          (sprintData.items?.length > 0 || teams.length > 0)
+        }
+      />
       {/* Sticky Top Nav-Bar */}
       <header className="sticky top-0 z-30 bg-canvas/95 backdrop-blur-md border-b border-hairline print:hidden">
-        <div className="h-14 sm:h-16 px-3.5 sm:px-6 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="h-14 sm:h-16 px-3.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex-1 flex items-center gap-2 min-w-0 overflow-hidden">
             <img
               src={logoImg}
               alt="MeowSprint Logo"
               className="w-8 h-8 sm:w-9 sm:h-9 object-contain rounded-full select-none shrink-0"
             />
             <span className="text-hairline-strong font-light text-lg shrink-0">/</span>
-            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-              <span className="text-body-sm-strong text-ink truncate max-w-[115px] xs:max-w-[160px] sm:max-w-none">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-hidden">
+              <span
+                title={config.project}
+                className="text-body-sm-strong text-ink truncate min-w-0 max-w-[140px] sm:max-w-[200px] xl:max-w-[180px]"
+              >
                 {config.project}
               </span>
-              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-body truncate max-w-[160px] md:max-w-[240px]">
+              <span
+                title={selectedTeamLabel}
+                className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-body truncate min-w-0 max-w-[130px] lg:max-w-[180px] xl:max-w-[150px]"
+              >
                 {selectedTeamLabel}
               </span>
               {currentIterationObj && (
-                <span className="hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-link-bg-soft/60 text-link-deep text-caption-mono shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-link animate-pulse" />
-                  {currentIterationObj.name}
+                <span
+                  title={currentIterationObj.name}
+                  className="hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-link-bg-soft/60 text-link-deep text-caption-mono min-w-0 max-w-[120px] lg:max-w-[160px] xl:max-w-[130px]"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-link animate-pulse shrink-0" />
+                  <span className="truncate">{currentIterationObj.name}</span>
                 </span>
               )}
             </div>
@@ -1518,12 +1607,12 @@ export default function App() {
             activeId={activeTab}
             onChange={handleTabChange}
             onAnimationComplete={handleTabAnimationComplete}
-            className="hidden xl:flex items-center gap-1 bg-canvas-soft p-1 rounded-pill-sm border border-hairline"
+            className="hidden xl:flex shrink-0 items-center gap-1 bg-canvas-soft p-1 rounded-pill-sm border border-hairline"
             tabClassName="px-3.5 py-1.5 text-body-sm"
           />
 
           {/* Right Nav CTAs */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="xl:flex-1 flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 min-w-0">
             {session.mode === 'csv' && (
               <>
                 <input
@@ -1539,16 +1628,16 @@ export default function App() {
                   className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors"
                 >
                   <Upload className="w-3.5 h-3.5 text-link" />
-                  <span className="hidden sm:inline">Upload CSV</span>
+                  <span className="hidden lg:inline">Upload CSV</span>
                 </button>
               </>
             )}
 
             {session.mode !== 'csv' && (
               <button
-                onClick={() => {
-                  fetchSprintItems();
-                  fetchCompareSprintItems();
+                onClick={async () => {
+                  await fetchSprintItems();
+                  await fetchCompareSprintItems();
                 }}
                 disabled={loadingItems}
                 title="Refresh data from Azure Boards"
@@ -1557,7 +1646,7 @@ export default function App() {
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${loadingItems ? 'animate-spin text-link' : ''}`}
                 />
-                <span className="hidden sm:inline">Sync</span>
+                <span className="hidden lg:inline">Sync</span>
               </button>
             )}
 
@@ -1568,19 +1657,10 @@ export default function App() {
               className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas hover:bg-canvas-soft-2 text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Calendar className="w-3.5 h-3.5 text-link" />
-              <span className="hidden sm:inline">ตั้งค่า / วันหยุด</span>
+              <span className="hidden lg:inline">ตั้งค่า / วันหยุด</span>
               {Object.keys(customHolidaysMap || {}).length > 0 && (
                 <span className="w-1.5 h-1.5 rounded-full bg-error" />
               )}
-            </button>
-
-            <button
-              onClick={handleExportCsv}
-              disabled={filteredItems.length === 0}
-              className="h-8 sm:h-7 px-2.5 rounded-sm bg-canvas text-ink border border-hairline hover:border-hairline-strong text-body-sm-strong inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Export</span>
             </button>
 
             <button
@@ -1589,7 +1669,7 @@ export default function App() {
               className="h-8 sm:h-7 px-2.5 rounded-sm bg-primary text-on-primary hover:bg-ink/90 text-body-sm-strong inline-flex items-center gap-1.5 transition-colors"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">ล้างข้อมูล</span>
+              <span className="hidden lg:inline">ล้างข้อมูล</span>
             </button>
           </div>
         </div>
@@ -1600,7 +1680,7 @@ export default function App() {
           activeId={activeTab}
           onChange={handleTabChange}
           onAnimationComplete={handleTabAnimationComplete}
-          className="flex xl:hidden items-center gap-1.5 overflow-x-auto no-scrollbar px-3.5 sm:px-6 py-2 border-t border-hairline bg-canvas-soft/80"
+          className="flex xl:hidden items-center md:justify-center gap-1.5 overflow-x-auto no-scrollbar px-3.5 sm:px-6 py-2 border-t border-hairline bg-canvas-soft/80"
           tabClassName="px-3 py-1.5 text-caption sm:text-body-sm border border-hairline"
         />
       </header>
@@ -3520,6 +3600,7 @@ export default function App() {
                 items={sprintData.items}
                 teamDaysOff={sprintData.teamDaysOff}
                 compareSprintData={compareSprintData}
+                onExportCsv={handleExportCsv}
               />
             )}
           </>
@@ -3592,7 +3673,7 @@ export default function App() {
               MeowSprint · {config.project}
             </span>
             <span className="px-2 py-0.5 rounded-full bg-link-bg-soft/70 text-link-deep text-caption-mono font-semibold border border-link/30">
-              Beta 1.0
+              Beta 1.1
             </span>
           </div>
           <div className="text-caption-mono text-mute">

@@ -32,12 +32,12 @@ colors:
   cyan-deep: "#29bc9b"
   highlight-pink: "#ff0080"
   highlight-magenta: "#eb367f"
-  gradient-develop-start: "#007cf0"
-  gradient-develop-end: "#00dfd8"
-  gradient-preview-start: "#7928ca"
-  gradient-preview-end: "#ff0080"
-  gradient-ship-start: "#ff4d4d"
-  gradient-ship-end: "#f9cb28"
+  gradient-develop-start: "#F7B086"
+  gradient-develop-end: "#f9cb28"
+  gradient-preview-start: "#A19AB9"
+  gradient-preview-end: "#F7B086"
+  gradient-ship-start: "#F7B086"
+  gradient-ship-end: "#A19AB9"
   selection-bg: "#171717"
   selection-fg: "#f2f2f2"
 
@@ -438,13 +438,13 @@ Surfaces use a four-step ladder: `{colors.canvas}` (pure white for cards), `{col
 - **Warning** (`{colors.warning}` — `#f5a623`): Caution / pending status indicator.
 - **Warning Soft** (`{colors.warning-soft}` — `#ffefcf`) / **Warning Deep** (`{colors.warning-deep}` — `#ab570a`): Background + pressed variants.
 
-### Brand Gradient
-The brand's signature decoration is a three-pair gradient stack:
-- **Develop** (`{colors.gradient-develop-start}` `#007cf0` → `{colors.gradient-develop-end}` `#00dfd8`) — the blue-to-teal pair used to mark the "deploy" / "develop" rhythm.
-- **Preview** (`{colors.gradient-preview-start}` `#7928ca` → `{colors.gradient-preview-end}` `#ff0080`) — the violet-to-pink pair used for "preview" surfaces.
-- **Ship** (`{colors.gradient-ship-start}` `#ff4d4d` → `{colors.gradient-ship-end}` `#f9cb28`) — the coral-to-amber pair used for "ship" surfaces.
+### Brand Gradient (Hero Mesh)
+The hero atmospheric mesh uses a soft, low-opacity warm peach & muted lavender palette:
+- **Warm Peach** (`#F7B086` at `10%–15%` opacity) — anchors the top-left atmospheric glow.
+- **Muted Lavender** (`#A19AB9` at `13%–15%` opacity) — balances the top-right atmospheric glow.
+- **Soft Amber** (`#f9cb28` at `9%` opacity) — subtle warm bridge in the center.
 
-The three pairs collapse into a single multi-color mesh gradient when used as the hero atmospheric backdrop. Treat the gradient as one unified object — do not crop down to a single colour, do not reorder the stops, and do not miniaturise. Used at hero scale only.
+These stops are combined in `.vercel-hero-mesh` as a subtle, airy backdrop at hero scale only so foreground typography and cards stay crisp and high-contrast.
 
 ## Typography
 
@@ -481,9 +481,10 @@ A condensed display sans (`Space Grotesk`) is loaded as a third face for occasio
 - **Mono for the technical layer only.** Section eyebrows, code blocks, terminal mockups. Body paragraphs never set in mono.
 - **Weight 600 is the display ceiling.** The geometric sans never appears at 700 / 800. The brand reads as a calmer system because of this.
 
-### Note on Font Substitutes
+### Note on Font Substitutes & Thai Typography
 The two primary faces are proprietary (custom-cut for the brand). Open-source substitutes:
 - **Geometric sans** — *Inter* (400 / 500 / 600) is the closest stylistic match; `font-feature-settings: "ss01", "ss02"` enables the geometric alternates. *Satoshi* is a passable second choice.
+- **Thai script** — *IBM Plex Sans Thai* (400 / 500 / 600) is paired after *Geist* / *Inter* so Latin glyphs keep their exact geometric proportions while Thai text renders cleanly without falling back to mismatched OS fonts. Body and caption tracking is kept at `0` with slightly more generous line-height (`22px` for `14px`, `18px` for `12px`, `26px` for `16px`) and softer display tracking (`-0.01em` to `-0.025em`) so Thai vowels and tone marks never collide.
 - **Monospace** — *JetBrains Mono* (400) at 12 – 13 px matches the technical voice. *IBM Plex Mono* is the second-best option.
 
 ## Layout

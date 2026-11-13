@@ -37,10 +37,18 @@ export default {
         'highlight-magenta': 'rgb(var(--color-highlight-magenta) / <alpha-value>)',
       },
       fontFamily: {
-        sans: ['Geist', 'Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        sans: [
+          'Geist',
+          'Inter',
+          'IBM Plex Sans Thai',
+          'system-ui',
+          '-apple-system',
+          'sans-serif',
+        ],
         mono: [
           'Geist Mono',
           'JetBrains Mono',
+          'IBM Plex Sans Thai',
           'ui-monospace',
           'SFMono-Regular',
           'Menlo',
