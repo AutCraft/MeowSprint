@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   ShieldCheck,
   Settings2,
+  RotateCcw,
 } from 'lucide-react';
 import {
   DONE_STATES,
@@ -799,10 +800,13 @@ export default function AIChatBot({
 ข้อมูลโปรเจกต์และ Work Items ทั้งหมด:
 
 ${sprintContextText}`;
-    const recentHistory = messages.slice(-6).map((m) => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      text: m.text,
-    }));
+    const recentHistory = messages
+      .filter((m) => !m.isError)
+      .slice(-6)
+      .map((m) => ({
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        text: m.text,
+      }));
 
     const isLocalhostTarget =
       !isDefault &&
@@ -1022,6 +1026,34 @@ ${sprintContextText}`;
         ...prev,
         {
           role: 'assistant',
+          isError: true,
+          text: `เกิดข้อผิดพลาดในการเรียก AI: ${err.message}`,
+        },
+      ]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRetry = async (userMsgIdx) => {
+    const targetMsg = messages[userMsgIdx];
+    if (!targetMsg || targetMsg.role !== 'user' || loading) return;
+    const promptText = targetMsg.text;
+
+    setMessages((prev) =>
+      prev.filter((_, i) => !(i === userMsgIdx + 1 && prev[i]?.isError))
+    );
+    setLoading(true);
+
+    try {
+      const reply = await askAiApi(promptText);
+      setMessages((prev) => [...prev, { role: 'assistant', text: reply }]);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          isError: true,
           text: `เกิดข้อผิดพลาดในการเรียก AI: ${err.message}`,
         },
       ]);
@@ -1333,28 +1365,46 @@ ${sprintContextText}`;
 
               {/* Messages Area */}
               <div className="flex-1 p-3.5 overflow-y-auto space-y-3 min-h-[220px] max-h-[340px] bg-canvas">
-                {messages.map((m, idx) => (
-                  <div
-                    key={idx}
-                    className={`flex ${
-                      m.role === 'user' ? 'justify-end' : 'justify-start'
-                    }`}
-                  >
+                {messages.map((m, idx) => {
+                  const hasFailedReply =
+                    m.role === 'user' && Boolean(messages[idx + 1]?.isError);
+                  return (
                     <div
-                      className={`max-w-[88%] rounded-md px-3.5 py-2 text-body-sm break-words ${
-                        m.role === 'user'
-                          ? 'bg-primary text-on-primary'
-                          : 'bg-canvas-soft border border-hairline text-body'
+                      key={idx}
+                      className={`flex items-center gap-1.5 ${
+                        m.role === 'user' ? 'justify-end' : 'justify-start'
                       }`}
                     >
-                      <DiscordMarkdownMessage
-                        text={m.text}
-                        isUser={m.role === 'user'}
-                        onSelectCard={onSelectCard}
-                      />
+                      {hasFailedReply && (
+                        <button
+                          type="button"
+                          onClick={() => handleRetry(idx)}
+                          disabled={loading}
+                          title="ส่งข้อความนี้ใหม่อีกครั้ง (Retry)"
+                          aria-label="Retry"
+                          className="p-1.5 rounded-full bg-error-soft text-error-deep border border-error/30 hover:bg-error/15 transition-colors shrink-0 disabled:opacity-50"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <div
+                        className={`max-w-[88%] rounded-md px-3.5 py-2 text-body-sm break-words ${
+                          m.role === 'user'
+                            ? 'bg-primary text-on-primary'
+                            : m.isError
+                            ? 'bg-error-soft border border-error/40 text-error-deep'
+                            : 'bg-canvas-soft border border-hairline text-body'
+                        }`}
+                      >
+                        <DiscordMarkdownMessage
+                          text={m.text}
+                          isUser={m.role === 'user'}
+                          onSelectCard={onSelectCard}
+                        />
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
                 {loading && (
                   <div className="flex justify-start">
                     <div className="bg-canvas-soft border border-hairline rounded-md px-3.5 py-2 text-caption-mono text-mute animate-pulse">

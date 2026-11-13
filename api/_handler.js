@@ -74,80 +74,6 @@ function diffDaysBetweenKeys(laterKey, earlierKey) {
   return Math.round((d1.getTime() - d2.getTime()) / 86400000);
 }
 
-function formatYyyyMmDdToIsoDate(yyyymmdd) {
-  if (!yyyymmdd || yyyymmdd.length < 8) return null;
-  return `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}`;
-}
-
-// Cache MyHora holidays in memory
-let cachedHolidaysPromise = null;
-
-async function fetchPublicHolidays() {
-  if (cachedHolidaysPromise) return cachedHolidaysPromise;
-
-  cachedHolidaysPromise = (async () => {
-    try {
-      const [thaiRaw, chineseRaw] = await Promise.all([
-        fetch('https://myhora.com/calendar/ical/holiday.aspx?latest.json').then(
-          (r) => r.text()
-        ),
-        fetch(
-          'https://myhora.com/calendar/ical/chinese-buddha.aspx?latest.json'
-        ).then((r) => r.text()),
-      ]);
-
-      // Fix MyHora missing comma between VEVENT objects
-      const thaiJson = JSON.parse(thaiRaw.replace(/\}\s*\{/g, '},{'));
-      const chineseJson = JSON.parse(chineseRaw.replace(/\}\s*\{/g, '},{'));
-
-      const thaiEvents = thaiJson?.VCALENDAR?.[0]?.VEVENT || [];
-      const chineseEvents = chineseJson?.VCALENDAR?.[0]?.VEVENT || [];
-
-      const holidayMap = new Map();
-
-      // 1. All Thai official holidays from holiday.aspx
-      for (const ev of thaiEvents) {
-        const dateKey = formatYyyyMmDdToIsoDate(ev['DTSTART;VALUE=DATE']);
-        if (dateKey && ev.SUMMARY) {
-          holidayMap.set(dateKey, {
-            date: dateKey,
-            start: `${dateKey}T00:00:00Z`,
-            end: `${dateKey}T00:00:00Z`,
-            name: ev.SUMMARY.trim(),
-            type: 'thai-holiday',
-          });
-        }
-      }
-
-      // 2. Filter Chinese calendar specifically for วันตรุษจีน
-      for (const ev of chineseEvents) {
-        const summary = ev.SUMMARY || '';
-        if (summary.includes('ตรุษจีน')) {
-          const dateKey = formatYyyyMmDdToIsoDate(ev['DTSTART;VALUE=DATE']);
-          if (dateKey) {
-            holidayMap.set(dateKey, {
-              date: dateKey,
-              start: `${dateKey}T00:00:00Z`,
-              end: `${dateKey}T00:00:00Z`,
-              name: 'วันตรุษจีน',
-              type: 'chinese-new-year',
-            });
-          }
-        }
-      }
-
-      return Array.from(holidayMap.values()).sort((a, b) =>
-        a.date.localeCompare(b.date)
-      );
-    } catch (err) {
-      console.error('Failed to fetch MyHora holidays:', err.message);
-      return [];
-    }
-  })();
-
-  return cachedHolidaysPromise;
-}
-
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function mapWithConcurrency(items, concurrency, fn) {
@@ -1433,16 +1359,13 @@ export async function handleApiRequest(req, res) {
         : ` AND [System.IterationPath] UNDER '${escapedIter}'`;
       const wiqlQuery = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project${iterClause}${areaClause} ORDER BY [Microsoft.VSTS.Common.BacklogPriority] ASC, [System.Id] ASC`;
 
-      const [wiqlData, publicHolidays] = await Promise.all([
-        adoFetch(
-          `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/wit/wiql?api-version=7.1`,
-          {
-            method: 'POST',
-            body: JSON.stringify({ query: wiqlQuery }),
-          }
-        ),
-        fetchPublicHolidays(),
-      ]);
+      const wiqlData = await adoFetch(
+        `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/wit/wiql?api-version=7.1`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ query: wiqlQuery }),
+        }
+      );
 
       const workItemIds = (wiqlData.workItems || []).map((w) => w.id);
       const rawItems = await fetchWorkItemsByIds(workItemIds);
@@ -1527,21 +1450,13 @@ export async function handleApiRequest(req, res) {
       }
       const capacities = Array.from(mergedCapMap.values());
 
-      // Merge Azure DevOps teamDaysOff + MyHora Thai Holidays + Chinese New Year
+      // Azure DevOps teamDaysOff (user-configured holidays are managed on client)
       const allAdoDaysOff = perTeamMeta.flatMap((m) => m.daysOff);
-      const mergedTeamDaysOff = [
-        ...allAdoDaysOff.map((d) => ({
-          ...d,
-          name: d.name || 'วันหยุดทีม (Azure DevOps)',
-          type: 'team-dayoff',
-        })),
-        ...publicHolidays.map((h) => ({
-          start: h.start,
-          end: h.end,
-          name: h.name,
-          type: h.type,
-        })),
-      ];
+      const mergedTeamDaysOff = allAdoDaysOff.map((d) => ({
+        ...d,
+        name: d.name || 'วันหยุดทีม (Azure DevOps)',
+        type: 'team-dayoff',
+      }));
 
       sendJson(res, 200, {
         team: teamList.join(', '),
@@ -1554,7 +1469,7 @@ export async function handleApiRequest(req, res) {
         externalParents,
         capacities,
         teamDaysOff: mergedTeamDaysOff,
-        publicHolidays,
+        publicHolidays: [],
       });
       return;
     }

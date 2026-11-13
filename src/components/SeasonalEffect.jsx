@@ -26,36 +26,44 @@ function svgToImage(svg) {
 const ACTIVE_MS = 5500;
 const FADE_MS = 1500;
 
-export default function SeasonalEffect({ ready = false }) {
+export default function SeasonalEffect({ ready = false, triggerKey = 0 }) {
   const hasPlayedRef = useRef(false);
   const [activeSeason, setActiveSeason] = useState(null);
   const [fadingOut, setFadingOut] = useState(false);
 
-  useEffect(() => {
-    if (!ready || hasPlayedRef.current) return;
+  const playSeasonEffect = () => {
     if (
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     ) {
-      hasPlayedRef.current = true;
       return;
     }
-
     const season = getCurrentSeason();
-    hasPlayedRef.current = true;
     if (!season) return;
+    setFadingOut(false);
+    setActiveSeason(season);
+  };
 
+  useEffect(() => {
+    if (!ready || hasPlayedRef.current) return;
+    hasPlayedRef.current = true;
     const startTimer = setTimeout(() => {
-      setFadingOut(false);
-      setActiveSeason(season);
+      playSeasonEffect();
     }, 350);
 
     return () => clearTimeout(startTimer);
   }, [ready]);
 
   useEffect(() => {
+    if (triggerKey <= 0) return;
+    hasPlayedRef.current = true;
+    playSeasonEffect();
+  }, [triggerKey]);
+
+  useEffect(() => {
     if (!activeSeason) return;
 
+    setFadingOut(false);
     const fadeTimer = setTimeout(() => {
       setFadingOut(true);
     }, ACTIVE_MS);
@@ -69,7 +77,7 @@ export default function SeasonalEffect({ ready = false }) {
       clearTimeout(fadeTimer);
       clearTimeout(stopTimer);
     };
-  }, [activeSeason]);
+  }, [activeSeason, triggerKey]);
 
   const seasonImages = useMemo(() => {
     if (activeSeason === 'autumn') {

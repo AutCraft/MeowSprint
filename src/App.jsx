@@ -174,6 +174,7 @@ export default function App() {
   const [loadingTeams, setLoadingTeams] = useState(false);
   const [loadingIterations, setLoadingIterations] = useState(false);
   const [loadingItems, setLoadingItems] = useState(false);
+  const [seasonalTriggerKey, setSeasonalTriggerKey] = useState(0);
   const [loadingCompare, setLoadingCompare] = useState(false);
   const [error, setError] = useState(null);
 
@@ -1565,6 +1566,7 @@ export default function App() {
           !loadingItems &&
           (sprintData.items?.length > 0 || teams.length > 0)
         }
+        triggerKey={seasonalTriggerKey}
       />
       {/* Sticky Top Nav-Bar */}
       <header className="sticky top-0 z-30 bg-canvas/95 backdrop-blur-md border-b border-hairline print:hidden">
@@ -1638,6 +1640,7 @@ export default function App() {
                 onClick={async () => {
                   await fetchSprintItems();
                   await fetchCompareSprintItems();
+                  setSeasonalTriggerKey((k) => k + 1);
                 }}
                 disabled={loadingItems}
                 title="Refresh data from Azure Boards"
