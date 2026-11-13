@@ -29,6 +29,283 @@ const AI_PROVIDER_STORAGE = 'meowsprint_ai_provider_v1';
 const AI_MODEL_STORAGE = 'meowsprint_ai_model_v1';
 const AI_ENDPOINT_STORAGE = 'meowsprint_ai_endpoint_v1';
 const AI_CONSENT_STORAGE = 'meowsprint_ai_privacy_consent_v1';
+const AI_TOOL_FALLBACK_STORAGE = 'meowsprint_ai_tool_fallback_v1';
+
+const VALID_AI_TOOLS = new Set([
+  'get_sprint_cards',
+  'search_cards',
+  'get_card_detail',
+  'get_member_workload',
+]);
+
+/**
+ * Tolerant JSON tool-call extractor for small/custom models that may wrap JSON
+ * in markdown code fences or mix conversational text around the JSON object.
+ */
+function parseAiToolCall(rawText) {
+  if (!rawText || typeof rawText !== 'string') return { status: 'none' };
+  const trimmed = rawText.trim();
+  const candidates = [];
+
+  // 1. Extract ```json ... ``` or ``` ... ``` blocks first
+  const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  let fenceMatch;
+  while ((fenceMatch = fenceRegex.exec(trimmed)) !== null) {
+    if (fenceMatch[1]) candidates.push(fenceMatch[1].trim());
+  }
+
+  // 2. Scan balanced {...} blocks containing "tool"
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] !== '{') continue;
+    let depth = 0;
+    let inStr = false;
+    let escaped = false;
+    for (let j = i; j < trimmed.length; j++) {
+      const ch = trimmed[j];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\' && inStr) {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = !inStr;
+        continue;
+      }
+      if (!inStr) {
+        if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            const slice = trimmed.slice(i, j + 1);
+            if (slice.includes('"tool"')) candidates.push(slice);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  for (const cand of candidates) {
+    try {
+      const parsed = JSON.parse(cand);
+      if (parsed && typeof parsed === 'object' && typeof parsed.tool === 'string') {
+        const toolName = parsed.tool.trim();
+        if (!VALID_AI_TOOLS.has(toolName)) {
+          return { status: 'invalid_tool', tool: toolName };
+        }
+        const rawArgs = parsed.args ?? parsed.arguments ?? parsed.params ?? {};
+        if (typeof rawArgs !== 'object' || Array.isArray(rawArgs) || rawArgs === null) {
+          return { status: 'malformed' };
+        }
+        return { status: 'valid', tool: toolName, args: rawArgs };
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+
+  if (/"tool"\s*:/.test(trimmed)) {
+    return { status: 'malformed' };
+  }
+  return { status: 'none' };
+}
+
+function executeAiTool(toolName, args, ctx) {
+  const {
+    combinedItems = [],
+    allIterations = [],
+    iterationName = '',
+    capacities = [],
+  } = ctx;
+  const MAX_TOOL_RESULTS = 40;
+
+  const sprintNames = Array.from(
+    new Set([
+      ...allIterations.map((it) => it.name).filter(Boolean),
+      ...combinedItems
+        .map((c) => (c.iterationPath ? c.iterationPath.split('\\').pop() : ''))
+        .filter(Boolean),
+    ])
+  );
+
+  const matchSprint = (input) => {
+    const q = String(input || '').trim().toLowerCase();
+    if (!q) return { matched: iterationName, exact: true };
+    const exact = sprintNames.find((n) => n.toLowerCase() === q);
+    if (exact) return { matched: exact, exact: true };
+    const partial = sprintNames.find(
+      (n) => n.toLowerCase().includes(q) || q.includes(n.toLowerCase())
+    );
+    if (partial) return { matched: partial, exact: false };
+    const qDigits = q.match(/\d+/)?.[0];
+    if (qDigits) {
+      const numMatch = sprintNames.find(
+        (n) => n.match(/\d+/)?.[0] === qDigits
+      );
+      if (numMatch) return { matched: numMatch, exact: false };
+    }
+    return { matched: null, available: sprintNames };
+  };
+
+  const memberNames = Array.from(
+    new Set([
+      ...combinedItems.map((c) => c.assignedTo?.name).filter(Boolean),
+      ...capacities.map((c) => c.teamMember?.displayName || c.name).filter(Boolean),
+    ])
+  );
+
+  const matchMember = (input) => {
+    const q = String(input || '').trim().toLowerCase();
+    if (!q) return { matched: null, available: memberNames };
+    const exact = memberNames.find((n) => n.toLowerCase() === q);
+    if (exact) return { matched: exact };
+    const partial = memberNames.find((n) => n.toLowerCase().includes(q));
+    if (partial) return { matched: partial };
+    return { matched: null, available: memberNames };
+  };
+
+  const formatCompactCard = (c) => {
+    const typeMeta = getWorkItemTypeMeta(c.type);
+    const owner = c.assignedTo?.name || 'Unassigned';
+    const iterShort = c.iterationPath ? c.iterationPath.split('\\').pop() : iterationName;
+    const prInfo = c.hasPr ? ` [PR:${c.prCount || 1}]` : '';
+    const delayInfo = c.delayStatus === 'overdue' ? ` [Overdue ${c.delayDays || 0}d]` : '';
+    return `- #${c.id} [${typeMeta.label || c.type}] ${c.title} | ผู้ทำ: ${owner} | สถานะ: ${c.state}${prInfo}${delayInfo} | Sprint: ${iterShort} | ${formatNumber(c.plannedEffort || 0)}h/${formatNumber(c.actualEffort || 0)}h`;
+  };
+
+  if (toolName === 'get_sprint_cards') {
+    const sprintRes = matchSprint(args.sprint || iterationName);
+    if (!sprintRes.matched) {
+      return `ไม่พบ Sprint "${args.sprint}" ในระบบ — รายชื่อ Sprint ที่ถูกต้องคือ: ${sprintRes.available.slice(0, 20).join(', ')}`;
+    }
+    const targetSprint = sprintRes.matched;
+    let list = combinedItems.filter(
+      (c) => (c.iterationPath ? c.iterationPath.split('\\').pop() : iterationName) === targetSprint
+    );
+    if (args.state) {
+      const s = String(args.state).toLowerCase();
+      list = list.filter((c) => String(c.state || '').toLowerCase().includes(s));
+    }
+    if (args.type) {
+      const t = String(args.type).toLowerCase();
+      list = list.filter((c) => String(c.type || '').toLowerCase().includes(t));
+    }
+    if (args.assignee) {
+      const a = String(args.assignee).toLowerCase();
+      list = list.filter((c) => String(c.assignedTo?.name || 'Unassigned').toLowerCase().includes(a));
+    }
+    const limit = Math.min(Math.max(1, Number(args.limit) || MAX_TOOL_RESULTS), MAX_TOOL_RESULTS);
+    const sliced = list.slice(0, limit);
+    if (sliced.length === 0) {
+      return `Sprint "${targetSprint}" ไม่พบการ์ดที่ตรงเงื่อนไข (มีทั้งหมด ${list.length} ใบ)`;
+    }
+    return `Sprint "${targetSprint}" (แสดง ${sliced.length} จาก ${list.length} ใบ):\n${sliced.map(formatCompactCard).join('\n')}`;
+  }
+
+  if (toolName === 'search_cards') {
+    let list = combinedItems;
+    if (args.sprint) {
+      const sprintRes = matchSprint(args.sprint);
+      if (!sprintRes.matched) {
+        return `ไม่พบ Sprint "${args.sprint}" — รายชื่อ Sprint ที่ถูกต้องคือ: ${sprintRes.available.slice(0, 20).join(', ')}`;
+      }
+      list = list.filter(
+        (c) => (c.iterationPath ? c.iterationPath.split('\\').pop() : iterationName) === sprintRes.matched
+      );
+    }
+    if (args.query) {
+      const q = String(args.query).replace(/^#/, '').toLowerCase().trim();
+      list = list.filter(
+        (c) =>
+          String(c.id).includes(q) ||
+          String(c.title || '').toLowerCase().includes(q) ||
+          String(c.description || '').toLowerCase().includes(q) ||
+          (Array.isArray(c.tags) && c.tags.some((t) => String(t).toLowerCase().includes(q)))
+      );
+    }
+    if (args.assignee) {
+      const a = String(args.assignee).toLowerCase();
+      list = list.filter((c) => String(c.assignedTo?.name || 'Unassigned').toLowerCase().includes(a));
+    }
+    if (args.state) {
+      const s = String(args.state).toLowerCase();
+      list = list.filter((c) => String(c.state || '').toLowerCase().includes(s));
+    }
+    if (args.type) {
+      const t = String(args.type).toLowerCase();
+      list = list.filter((c) => String(c.type || '').toLowerCase().includes(t));
+    }
+    const limit = Math.min(Math.max(1, Number(args.limit) || MAX_TOOL_RESULTS), MAX_TOOL_RESULTS);
+    const sliced = list.slice(0, limit);
+    if (sliced.length === 0) {
+      return `ไม่พบการ์ดที่ตรงกับเงื่อนไขที่ค้นหา (จากทั้งหมด ${combinedItems.length} ใบ)`;
+    }
+    return `ผลการค้นหา (แสดง ${sliced.length} จาก ${list.length} ใบ):\n${sliced.map(formatCompactCard).join('\n')}`;
+  }
+
+  if (toolName === 'get_card_detail') {
+    const idNum = Number(String(args.id || '').replace(/^#/, '').trim());
+    const card = combinedItems.find((c) => Number(c.id) === idNum);
+    if (!card) {
+      return `ไม่พบการ์ด #${args.id || ''} ในข้อมูลที่โหลดมา (อาจอยู่นอกโปรเจกต์/ทีมที่เลือก)`;
+    }
+    const typeMeta = getWorkItemTypeMeta(card.type);
+    const iterShort = card.iterationPath ? card.iterationPath.split('\\').pop() : iterationName;
+    const desc = card.description ? String(card.description).slice(0, 1200) : '-';
+    const ac = card.acceptanceCriteria ? String(card.acceptanceCriteria).slice(0, 1000) : '-';
+    return [
+      `รายละเอียดการ์ด #${card.id} [${typeMeta.label || card.type}] ${card.title}`,
+      `State: ${card.state} | Assignee: ${card.assignedTo?.name || 'Unassigned'} | Sprint: ${iterShort}`,
+      `Effort: Plan ${formatNumber(card.plannedEffort || 0)}h / Act ${formatNumber(card.actualEffort || 0)}h / Rem ${formatNumber(card.remainingWork || 0)}h`,
+      card.parentId ? `Parent: #${card.parentId}` : '',
+      Array.isArray(card.tags) && card.tags.length > 0 ? `Tags: ${card.tags.join(', ')}` : '',
+      `Description: ${desc}`,
+      `Acceptance Criteria: ${ac}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  if (toolName === 'get_member_workload') {
+    const mRes = matchMember(args.name);
+    if (!mRes.matched) {
+      return `ไม่พบสมาชิกชื่อ "${args.name || ''}" — รายชื่อสมาชิกในทีมคือ: ${mRes.available.slice(0, 25).join(', ')}`;
+    }
+    const targetName = mRes.matched;
+    let targetSprint = iterationName;
+    if (args.sprint) {
+      const sRes = matchSprint(args.sprint);
+      if (!sRes.matched) {
+        return `ไม่พบ Sprint "${args.sprint}" — รายชื่อ Sprint ที่ถูกต้องคือ: ${sRes.available.slice(0, 20).join(', ')}`;
+      }
+      targetSprint = sRes.matched;
+    }
+    const memberCards = combinedItems.filter(
+      (c) =>
+        c.assignedTo?.name === targetName &&
+        (!targetSprint || (c.iterationPath ? c.iterationPath.split('\\').pop() : iterationName) === targetSprint)
+    );
+    const cap = capacities.find(
+      (cp) => (cp.teamMember?.displayName || cp.name) === targetName
+    );
+    const capHours = cap
+      ? Array.isArray(cap.activities)
+        ? cap.activities.reduce((s, a) => s + (a.capacityPerDay || 0), 0)
+        : cap.capacityPerDay || 0
+      : 0;
+    const daysOff = Array.isArray(cap?.daysOff) ? cap.daysOff.length : 0;
+    const sliced = memberCards.slice(0, MAX_TOOL_RESULTS);
+    return [
+      `ภาระงานของ ${targetName} (Sprint: ${targetSprint || 'ทั้งหมด'}): Capacity ${capHours}h/วัน, วันลา ${daysOff} วัน, การ์ดทั้งหมด ${memberCards.length} ใบ`,
+      sliced.length > 0 ? sliced.map(formatCompactCard).join('\n') : 'ไม่มีการ์ดที่ได้รับมอบหมายใน Sprint นี้',
+    ].join('\n');
+  }
+
+  return 'ไม่พบข้อมูลที่ร้องขอ';
+}
 
 const PROVIDER_PRESETS = {
   default: {
@@ -420,7 +697,19 @@ export default function AIChatBot({
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [loadingStatus, setLoadingStatus] = useState('');
   const chatEndRef = useRef(null);
+  const toolFallbackCacheRef = useRef(
+    (() => {
+      try {
+        const raw = localStorage.getItem(AI_TOOL_FALLBACK_STORAGE);
+        const arr = raw ? JSON.parse(raw) : [];
+        return new Set(Array.isArray(arr) ? arr : []);
+      } catch {
+        return new Set();
+      }
+    })()
+  );
 
   useEffect(() => {
     if (isOpen && hasConsented) {
@@ -504,8 +793,8 @@ export default function AIChatBot({
     }
   };
 
-  // Build comprehensive Workspace & Sprint Context for the AI
-  const sprintContextText = useMemo(() => {
+  // Build comprehensive Workspace & Sprint Context + lightweight overview for Tool Use
+  const { sprintContextText, compactOverviewContext, combinedItems } = useMemo(() => {
     const teamStr =
       selectedTeams.length > 0 ? selectedTeams.join(', ') : 'All Teams';
     const allTeamNames = (allTeams.length > 0 ? allTeams : [{ name: teamStr }])
@@ -652,16 +941,13 @@ export default function AIChatBot({
       return (b.id || 0) - (a.id || 0);
     });
 
-    // Fit current sprint in detail + ±5 neighboring sprints in compact 1-line format within ~55KB
-    const MAX_CONTEXT_CARDS = 600;
-    const MAX_CARD_CONTEXT_CHARS = 55000;
-    const cardBlocks = [];
-    let cardContextChars = 0;
+    // 1. Current sprint cards with rich details (capped at 22KB so ±5 sprint roster is never starved)
+    const currentSprintCards = sortedCards.filter((c) => getCardSprintDistance(c) === 0);
+    const MAX_CURRENT_DETAIL_CHARS = 22000;
+    const currentDetailBlocks = [];
+    let currentDetailChars = 0;
 
-    for (const c of sortedCards) {
-      if (cardBlocks.length >= MAX_CONTEXT_CARDS) break;
-      const sprintDist = getCardSprintDistance(c);
-      const isCurrentSprintCard = sprintDist === 0;
+    for (const c of currentSprintCards) {
       const typeMeta = getWorkItemTypeMeta(c.type);
       const owner = c.assignedTo?.name || 'Unassigned';
       const iterShort = c.iterationPath ? c.iterationPath.split('\\').pop() : iterationName;
@@ -669,75 +955,105 @@ export default function AIChatBot({
       const prInfo = c.hasPr ? `[PR:${c.prCount || 1}]` : '';
       const delayInfo = c.delayStatus === 'overdue' ? `[Overdue ${c.delayDays || 0}d]` : '';
 
-      let block;
-      if (isCurrentSprintCard) {
-        const parentItem = c.parentId ? itemMap.get(Number(c.parentId)) : null;
-        const parentStr = c.parentId
-          ? `Parent: #${c.parentId}${parentItem?.title ? ` (${parentItem.title})` : ''}`
-          : '';
-        const childIds = childMap.get(Number(c.id)) || [];
-        const childrenStr = childIds.length > 0 ? `Children: [${childIds.map(cid => `#${cid}`).join(', ')}]` : '';
+      const parentItem = c.parentId ? itemMap.get(Number(c.parentId)) : null;
+      const parentStr = c.parentId
+        ? `Parent: #${c.parentId}${parentItem?.title ? ` (${parentItem.title})` : ''}`
+        : '';
+      const childIds = childMap.get(Number(c.id)) || [];
+      const childrenStr = childIds.length > 0 ? `Children: [${childIds.map(cid => `#${cid}`).join(', ')}]` : '';
 
-        const dates = [];
-        if (c.startDate || c.rawStartDate) dates.push(`Start: ${(c.startDate || c.rawStartDate).slice(0, 10)}`);
-        if (c.dueDate || c.finishDate || c.rawFinishDate) dates.push(`Due: ${(c.dueDate || c.finishDate || c.rawFinishDate).slice(0, 10)}`);
-        if (c.closedDate) dates.push(`Closed: ${c.closedDate.slice(0, 10)}`);
-        const dateStr = dates.length > 0 ? `Dates: ${dates.join(', ')}` : '';
+      const dates = [];
+      if (c.startDate || c.rawStartDate) dates.push(`Start: ${(c.startDate || c.rawStartDate).slice(0, 10)}`);
+      if (c.dueDate || c.finishDate || c.rawFinishDate) dates.push(`Due: ${(c.dueDate || c.finishDate || c.rawFinishDate).slice(0, 10)}`);
+      if (c.closedDate) dates.push(`Closed: ${c.closedDate.slice(0, 10)}`);
+      const dateStr = dates.length > 0 ? `Dates: ${dates.join(', ')}` : '';
 
-        const tagsStr = Array.isArray(c.tags) && c.tags.length > 0 ? `Tags: ${c.tags.join(', ')}` : '';
-        const extraMeta = [];
-        if (c.priority) extraMeta.push(`Priority: ${c.priority}`);
-        if (c.severity) extraMeta.push(`Severity: ${c.severity}`);
-        if (c.activity) extraMeta.push(`Activity: ${c.activity}`);
-        if (c.testResult) extraMeta.push(`TestResult: ${c.testResult}`);
-        const extraMetaStr = extraMeta.join(' | ');
+      const tagsStr = Array.isArray(c.tags) && c.tags.length > 0 ? `Tags: ${c.tags.join(', ')}` : '';
+      const extraMeta = [];
+      if (c.priority) extraMeta.push(`Priority: ${c.priority}`);
+      if (c.severity) extraMeta.push(`Severity: ${c.severity}`);
+      if (c.activity) extraMeta.push(`Activity: ${c.activity}`);
+      if (c.testResult) extraMeta.push(`TestResult: ${c.testResult}`);
+      const extraMetaStr = extraMeta.join(' | ');
 
-        const header = `### #${c.id} [${typeMeta.label || c.type}] ${c.title}`;
-        const metaLine = [
-          `State: ${c.state}${prInfo ? ` ${prInfo}` : ''}${delayInfo ? ` ${delayInfo}` : ''}`,
-          `Assignee: ${owner}`,
-          `Sprint: ${iterShort}${areaShort ? ` | Team: ${areaShort}` : ''}`,
-          `Effort: Plan ${formatNumber(c.plannedEffort || 0)}h / Act ${formatNumber(c.actualEffort || 0)}h / Rem ${formatNumber(c.remainingWork || 0)}h`,
-          parentStr,
-          childrenStr,
-          dateStr,
-          tagsStr,
-          extraMetaStr,
-        ].filter(Boolean).join(' | ');
+      const header = `### #${c.id} [${typeMeta.label || c.type}] ${c.title}`;
+      const metaLine = [
+        `State: ${c.state}${prInfo ? ` ${prInfo}` : ''}${delayInfo ? ` ${delayInfo}` : ''}`,
+        `Assignee: ${owner}`,
+        `Sprint: ${iterShort}${areaShort ? ` | Team: ${areaShort}` : ''}`,
+        `Effort: Plan ${formatNumber(c.plannedEffort || 0)}h / Act ${formatNumber(c.actualEffort || 0)}h / Rem ${formatNumber(c.remainingWork || 0)}h`,
+        parentStr,
+        childrenStr,
+        dateStr,
+        tagsStr,
+        extraMetaStr,
+      ].filter(Boolean).join(' | ');
 
-        let details = '';
-        if (cardContextChars < MAX_CARD_CONTEXT_CHARS * 0.55) {
-          if (c.description) {
-            const cleanDesc = c.description.length > 200 ? c.description.slice(0, 200) + '...' : c.description;
-            details += `\nDescription: ${cleanDesc}`;
-          }
-          if (c.acceptanceCriteria) {
-            const cleanAc = c.acceptanceCriteria.length > 150 ? c.acceptanceCriteria.slice(0, 150) + '...' : c.acceptanceCriteria;
-            details += `\nAcceptance Criteria: ${cleanAc}`;
-          }
+      let details = '';
+      if (currentDetailChars < MAX_CURRENT_DETAIL_CHARS * 0.65) {
+        if (c.description) {
+          const cleanDesc = c.description.length > 180 ? c.description.slice(0, 180) + '...' : c.description;
+          details += `\nDescription: ${cleanDesc}`;
         }
-        block = `${header}\n${metaLine}${details}`;
-      } else {
-        // Compact 1-line summary for ±5 neighboring sprints so all ±5 sprints fit comfortably
-        const parentTag = c.parentId ? ` | Parent:#${c.parentId}` : '';
-        block = `- #${c.id} [${typeMeta.label || c.type}] ${c.title} | ${c.state}${prInfo ? ` ${prInfo}` : ''}${delayInfo ? ` ${delayInfo}` : ''} | ${owner} | ${iterShort} | ${formatNumber(c.plannedEffort || 0)}h/${formatNumber(c.actualEffort || 0)}h${parentTag}`;
+        if (c.acceptanceCriteria) {
+          const cleanAc = c.acceptanceCriteria.length > 140 ? c.acceptanceCriteria.slice(0, 140) + '...' : c.acceptanceCriteria;
+          details += `\nAcceptance Criteria: ${cleanAc}`;
+        }
       }
 
-      if (cardBlocks.length > 0 && cardContextChars + block.length > MAX_CARD_CONTEXT_CHARS) {
+      const block = `${header}\n${metaLine}${details}`;
+      if (currentDetailBlocks.length > 0 && currentDetailChars + block.length > MAX_CURRENT_DETAIL_CHARS) {
         break;
       }
-      cardBlocks.push(block);
-      cardContextChars += block.length + 1;
+      currentDetailBlocks.push(block);
+      currentDetailChars += block.length + 1;
     }
 
-    if (cardBlocks.length < scopedCards.length) {
-      cardBlocks.push(
-        `... (แสดงรายละเอียด ${cardBlocks.length} จาก ${scopedCards.length} ใบในช่วง ±5 Sprint)`
+    // 2. Complete ±5 Sprint Card Roster grouped by Sprint (ID, Title, Assignee, State, Effort)
+    const MAX_ROSTER_CARDS = 1000;
+    const MAX_ROSTER_CHARS = 55000;
+    const rosterBySprint = new Map();
+    let rosterCardCount = 0;
+    let rosterChars = 0;
+
+    for (const c of sortedCards) {
+      if (rosterCardCount >= MAX_ROSTER_CARDS) break;
+      const iterShort = c.iterationPath ? c.iterationPath.split('\\').pop() : iterationName;
+      const typeMeta = getWorkItemTypeMeta(c.type);
+      const owner = c.assignedTo?.name || 'Unassigned';
+      const line = `- #${c.id} [${typeMeta.label || c.type}] ${c.title} | ผู้ทำ: ${owner} | สถานะ: ${c.state} (${formatNumber(c.plannedEffort || 0)}h/${formatNumber(c.actualEffort || 0)}h)`;
+      if (rosterCardCount > 0 && rosterChars + line.length > MAX_ROSTER_CHARS) {
+        break;
+      }
+      if (!rosterBySprint.has(iterShort)) {
+        rosterBySprint.set(iterShort, []);
+      }
+      rosterBySprint.get(iterShort).push(line);
+      rosterCardCount++;
+      rosterChars += line.length + 1;
+    }
+
+    const rosterSections = [];
+    for (const [sName, lines] of rosterBySprint.entries()) {
+      const isCur = sName === iterationName ? ' ★ (Sprint ปัจจุบัน)' : '';
+      rosterSections.push(`#### ${sName}${isCur} (${lines.length} ใบ)\n${lines.join('\n')}`);
+    }
+    if (rosterCardCount < scopedCards.length) {
+      rosterSections.push(
+        `... (แสดงรายชื่อการ์ด ${rosterCardCount} จาก ${scopedCards.length} ใบในช่วง ±5 Sprint)`
       );
     }
-    const cardDetailBlocks = cardBlocks.join('\n');
 
-    return [
+    const cardDetailBlocks = [
+      currentDetailBlocks.join('\n\n'),
+      rosterSections.length > 0
+        ? `=== รายชื่อการ์ด ชื่อการ์ด และผู้รับผิดชอบในช่วง ±5 Sprint (${rosterCardCount} ใบ) ===\n\n${rosterSections.join('\n\n')}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const overviewLines = [
       `=== ข้อมูลภาพรวม Workspace & โปรเจกต์ ===`,
       `Project: ${project}`,
       `ทุกทีมในโปรเจกต์: ${allTeamNames}`,
@@ -753,8 +1069,15 @@ export default function AIChatBot({
       `Incomplete Task/Bug Cards (ข้อมูลไม่ครบ): ${incompleteItems.length} ใบ`,
       `=== ภาระงานสมาชิกในทีม (Team Workload) ===\n${assigneeLines || 'ไม่มีข้อมูลสมาชิก'}`,
       `=== ข้อมูล Capacity และวันหยุดของสมาชิก (Capacities & Days Off) ===\n${capacityLines || 'ไม่มีข้อมูล Capacity'}`,
+    ];
+
+    const compactOverviewContext = overviewLines.join('\n\n');
+    const sprintContextText = [
+      ...overviewLines,
       `=== รายละเอียดการ์ดและ Work Items ทั้งหมด (${combinedItems.length} ใบ พร้อม Description, AC, Hierarchy, Effort, Dates) ===\n\n${cardDetailBlocks || 'ไม่มีการ์ด'}`,
     ].join('\n\n');
+
+    return { sprintContextText, compactOverviewContext, combinedItems };
   }, [project, selectedTeams, allTeams, iterationName, iteration, allIterations, items, allSprintItems, analytics, capacities]);
 
   const isConfigured = useMemo(() => {
@@ -789,7 +1112,215 @@ export default function AIChatBot({
       return 'กรุณาตั้งค่า API Token ที่ปุ่ม "ตั้งค่า AI" ด้านบนก่อนเริ่มถาม-ตอบครับ';
     }
 
-    const systemInstruction = `คุณคือผู้ช่วย AI อัจฉริยะประจำระบบ MeowSprint มีข้อมูลโปรเจกต์และ Work Items ครบถ้วนระดับลึก (รวมถึงรายละเอียด Description, Acceptance Criteria, ลำดับชั้น PBI และ Child Tasks, สถานะ PR, วันที่เริ่ม-ส่งมอบ, ชั่วโมงงาน และข้อมูลข้าม Sprint ทุกทีม)
+    const recentHistory = messages
+      .filter((m) => !m.isError)
+      .slice(-6)
+      .map((m) => ({
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        text: m.text,
+      }));
+
+    const callAiTransport = async (systemInstruction, historyMsgs, promptText) => {
+      const isLocalhostTarget =
+        !isDefault &&
+        (activeEndpoint.includes('localhost') ||
+          activeEndpoint.includes('127.0.0.1'));
+
+      // 1. Try Stateless Local/Serverless Proxy first
+      if (!isLocalhostTarget) {
+        try {
+          const proxyRes = await fetch('/api/ai-chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              provider: isDefault ? 'default' : provider,
+              endpoint: activeEndpoint,
+              apiKey: isDefault ? '' : cleanKey,
+              model: activeModel,
+              systemInstruction,
+              messages: historyMsgs,
+              userPrompt: promptText,
+            }),
+          });
+          const proxyData = await proxyRes.json().catch(() => null);
+          if (proxyRes.ok && proxyData?.reply) {
+            return proxyData.reply;
+          }
+          if (proxyData?.error) {
+            throw new Error(proxyData.error);
+          }
+        } catch (proxyErr) {
+          if (
+            proxyErr.message &&
+            !proxyErr.message.includes('Failed to fetch') &&
+            !proxyErr.message.includes('NetworkError')
+          ) {
+            throw proxyErr;
+          }
+          if (isDefault) {
+            throw proxyErr;
+          }
+          // Otherwise fall back to direct browser fetch below
+        }
+      }
+
+      // 2. Direct Browser Fetch Fallback (used for Localhost Ollama or if running static without proxy)
+      const browserKey = cleanKey;
+      if (provider === 'claude') {
+        const endpoint =
+          activeEndpoint || 'https://api.anthropic.com/v1/messages';
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': browserKey,
+            'anthropic-version': '2023-06-01',
+            'anthropic-dangerous-direct-browser-access': 'true',
+          },
+          body: JSON.stringify({
+            model: activeModel || 'claude-3-5-sonnet-latest',
+            max_tokens: 1024,
+            system: systemInstruction,
+            messages: [
+              ...historyMsgs.map((m) => ({
+                role: m.role,
+                content: m.text,
+              })),
+              { role: 'user', content: promptText },
+            ],
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(
+            data.error?.message || `Claude API Error (${res.status})`
+          );
+        }
+        return (
+          data.content?.[0]?.text || 'ไม่สามารถประมวลผลคำตอบจาก Claude ได้'
+        );
+      }
+
+      if (provider === 'openai' || provider === 'custom') {
+        let endpoint =
+          activeEndpoint || 'https://api.openai.com/v1/chat/completions';
+        if (
+          !endpoint.endsWith('/chat/completions') &&
+          !endpoint.includes('/chat/completions?')
+        ) {
+          endpoint = endpoint.replace(/\/$/, '') + '/chat/completions';
+        }
+        const headers = {
+          'Content-Type': 'application/json',
+        };
+        if (browserKey) {
+          headers.Authorization = `Bearer ${browserKey}`;
+        }
+
+        const isGemma = activeModel.toLowerCase().includes('gemma');
+        const chatMessages = isGemma
+          ? [
+              ...historyMsgs.map((m) => ({
+                role: m.role,
+                content: m.text,
+              })),
+              {
+                role: 'user',
+                content: `${systemInstruction}\n\n---\nคำถามจากผู้ใช้: ${promptText}`,
+              },
+            ]
+          : [
+              { role: 'system', content: systemInstruction },
+              ...historyMsgs.map((m) => ({
+                role: m.role,
+                content: m.text,
+              })),
+              { role: 'user', content: promptText },
+            ];
+
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: activeModel || 'gpt-4o-mini',
+            messages: chatMessages,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(
+            data.error?.message ||
+              data.message ||
+              `AI API Error (${res.status})`
+          );
+        }
+        return (
+          data.choices?.[0]?.message?.content ||
+          'ไม่สามารถประมวลผลคำตอบจากผู้ให้บริการ AI ได้'
+        );
+      }
+
+      // Google Gemini API direct
+      const geminiModel = activeModel || 'gemini-2.0-flash';
+      const baseUrl = (
+        activeEndpoint || 'https://generativelanguage.googleapis.com/v1beta'
+      ).replace(/\/$/, '');
+      const url = `${baseUrl}/models/${encodeURIComponent(
+        geminiModel
+      )}:generateContent?key=${encodeURIComponent(browserKey || cleanKey)}`;
+
+      const rawTurns = historyMsgs.map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.text }],
+      }));
+      rawTurns.push({
+        role: 'user',
+        parts: [{ text: promptText }],
+      });
+
+      while (rawTurns.length > 0 && rawTurns[0].role === 'model') {
+        rawTurns.shift();
+      }
+
+      const sanitizedContents = [];
+      for (const turn of rawTurns) {
+        if (
+          sanitizedContents.length > 0 &&
+          sanitizedContents[sanitizedContents.length - 1].role === turn.role
+        ) {
+          sanitizedContents[sanitizedContents.length - 1].parts[0].text +=
+            `\n\n${turn.parts[0].text}`;
+        } else {
+          sanitizedContents.push(turn);
+        }
+      }
+      if (sanitizedContents.length === 0) {
+        sanitizedContents.push({ role: 'user', parts: [{ text: promptText }] });
+      }
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: systemInstruction }],
+          },
+          contents: sanitizedContents,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          data.error?.message || `Gemini API Error (${res.status})`
+        );
+      }
+      return (
+        data.candidates?.[0]?.content?.parts?.[0]?.text ||
+        'ไม่สามารถประมวลผลคำตอบจาก Gemini ได้'
+      );
+    };
+
+    const fullSystemInstruction = `คุณคือผู้ช่วย AI อัจฉริยะประจำระบบ MeowSprint มีข้อมูลโปรเจกต์และ Work Items ครบถ้วนระดับลึก (รวมถึงรายละเอียด Description, Acceptance Criteria, ลำดับชั้น PBI และ Child Tasks, สถานะ PR, วันที่เริ่ม-ส่งมอบ, ชั่วโมงงาน และข้อมูลข้าม Sprint ทุกทีม)
 
 แนวทางในการตอบคำถาม:
 1. ตอบคำถาม วิเคราะห์ วางแผน สรุปสถานะ และให้คำแนะนำเกี่ยวกับงานในโปรเจกต์ได้อย่างแม่นยำและครบถ้วน
@@ -800,214 +1331,93 @@ export default function AIChatBot({
 ข้อมูลโปรเจกต์และ Work Items ทั้งหมด:
 
 ${sprintContextText}`;
-    const recentHistory = messages
-      .filter((m) => !m.isError)
-      .slice(-6)
-      .map((m) => ({
-        role: m.role === 'assistant' ? 'assistant' : 'user',
-        text: m.text,
-      }));
 
-    const isLocalhostTarget =
-      !isDefault &&
-      (activeEndpoint.includes('localhost') ||
-        activeEndpoint.includes('127.0.0.1'));
+    const resolvedModelName =
+      (isDefault ? serverAiConfig?.defaultModel : activeModel) || 'default';
+    const modelCacheKey = `${provider}|${resolvedModelName}|${activeEndpoint}`;
 
-    // 1. Try Stateless Local/Serverless Proxy first
-    if (!isLocalhostTarget) {
+    const rememberToolFallback = () => {
+      toolFallbackCacheRef.current.add(modelCacheKey);
       try {
-        const proxyRes = await fetch('/api/ai-chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            provider: isDefault ? 'default' : provider,
-            endpoint: activeEndpoint,
-            apiKey: isDefault ? '' : cleanKey,
-            model: activeModel,
-            systemInstruction,
-            messages: recentHistory,
-            userPrompt,
-          }),
+        localStorage.setItem(
+          AI_TOOL_FALLBACK_STORAGE,
+          JSON.stringify(Array.from(toolFallbackCacheRef.current))
+        );
+      } catch {
+        // ignore storage errors
+      }
+    };
+
+    // If this model previously failed tool-calling, skip straight to full context mode
+    if (toolFallbackCacheRef.current.has(modelCacheKey)) {
+      setLoadingStatus(`กำลังประมวลผลบน ${providerBadgeName}...`);
+      return await callAiTransport(fullSystemInstruction, recentHistory, userPrompt);
+    }
+
+    const toolSystemInstruction = `คุณคือผู้ช่วย AI อัจฉริยะประจำระบบ MeowSprint
+
+คุณมีเครื่องมือ (Tools) สำหรับค้นหาข้อมูลการ์ดและผู้รับผิดชอบจากโปรเจกต์ (หากข้อมูลภาพรวมด้านล่างเพียงพอแล้ว ให้ตอบผู้ใช้เป็นภาษาไทยทันทีโดยไม่ต้องเรียก Tool):
+1. "get_sprint_cards": ดูรายชื่อการ์ด ชื่อการ์ด และผู้ทำใน Sprint ที่ระบุ -> args: {"sprint": "ชื่อ Sprint", "state": "(optional)", "type": "(optional)", "assignee": "(optional)"}
+2. "search_cards": ค้นหาการ์ดจากคำค้น ID, ชื่อการ์ด, Description หรือชื่อคนทำ -> args: {"query": "คำค้น", "sprint": "(optional)", "assignee": "(optional)", "state": "(optional)"}
+3. "get_card_detail": ดูรายละเอียดเชิงลึก (Description, Acceptance Criteria, Effort, Parent) ของการ์ด 1 ใบ -> args: {"id": 12345}
+4. "get_member_workload": ดูภาระงานและรายการการ์ดของสมาชิก -> args: {"name": "ชื่อสมาชิก", "sprint": "(optional)"}
+
+วิธีเรียกใช้ Tool:
+หากต้องการข้อมูลเพิ่มเติม ให้ตอบเป็น JSON บรรทัดเดียวเท่านั้น (ห้ามอธิบายเพิ่ม):
+{"tool": "ชื่อ_tool", "args": {...}}
+
+แนวทางตอบคำถามสุดท้าย:
+- เมื่อได้ข้อมูลครบแล้ว ให้ตอบเป็นภาษาไทยที่สุภาพ กระชับ จัดรูปแบบ Markdown อ่านง่าย และเขียน #<id> เสมอเมื่ออ้างอิงการ์ด
+
+ข้อมูลภาพรวมโปรเจกต์ (Overview):
+
+${compactOverviewContext}`;
+
+    const toolScratchpad = [];
+    const MAX_TOOL_STEPS = 3;
+    let currentPrompt = userPrompt;
+
+    for (let step = 0; step < MAX_TOOL_STEPS; step++) {
+      setLoadingStatus(
+        step === 0
+          ? `กำลังประมวลผลบน ${providerBadgeName}...`
+          : 'กำลังสรุปคำตอบ...'
+      );
+      const reply = await callAiTransport(
+        toolSystemInstruction,
+        [...recentHistory, ...toolScratchpad],
+        currentPrompt
+      );
+
+      const parsed = parseAiToolCall(reply);
+      if (parsed.status === 'none') {
+        return reply;
+      }
+
+      if (parsed.status === 'valid') {
+        setLoadingStatus('กำลังค้นข้อมูล...');
+        const toolResult = executeAiTool(parsed.tool, parsed.args, {
+          combinedItems,
+          allIterations,
+          iterationName,
+          capacities,
         });
-        const proxyData = await proxyRes.json().catch(() => null);
-        if (proxyRes.ok && proxyData?.reply) {
-          return proxyData.reply;
-        }
-        if (proxyData?.error) {
-          throw new Error(proxyData.error);
-        }
-      } catch (proxyErr) {
-        if (
-          proxyErr.message &&
-          !proxyErr.message.includes('Failed to fetch') &&
-          !proxyErr.message.includes('NetworkError')
-        ) {
-          throw proxyErr;
-        }
-        if (isDefault) {
-          throw proxyErr;
-        }
-        // Otherwise fall back to direct browser fetch below
-      }
-    }
-
-    // 2. Direct Browser Fetch Fallback (used for Localhost Ollama or if running static without proxy)
-    const browserKey = cleanKey;
-    if (provider === 'claude') {
-      const endpoint =
-        activeEndpoint || 'https://api.anthropic.com/v1/messages';
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': browserKey,
-          'anthropic-version': '2023-06-01',
-          'anthropic-dangerous-direct-browser-access': 'true',
-        },
-        body: JSON.stringify({
-          model: activeModel || 'claude-3-5-sonnet-latest',
-          max_tokens: 1024,
-          system: systemInstruction,
-          messages: [
-            ...recentHistory.map((m) => ({
-              role: m.role,
-              content: m.text,
-            })),
-            { role: 'user', content: userPrompt },
-          ],
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(
-          data.error?.message || `Claude API Error (${res.status})`
-        );
-      }
-      return (
-        data.content?.[0]?.text || 'ไม่สามารถประมวลผลคำตอบจาก Claude ได้'
-      );
-    }
-
-    if (provider === 'openai' || provider === 'custom') {
-      let endpoint =
-        activeEndpoint || 'https://api.openai.com/v1/chat/completions';
-      if (
-        !endpoint.endsWith('/chat/completions') &&
-        !endpoint.includes('/chat/completions?')
-      ) {
-        endpoint = endpoint.replace(/\/$/, '') + '/chat/completions';
-      }
-      const headers = {
-        'Content-Type': 'application/json',
-      };
-      if (browserKey) {
-        headers.Authorization = `Bearer ${browserKey}`;
+        toolScratchpad.push({ role: 'user', text: currentPrompt });
+        toolScratchpad.push({ role: 'assistant', text: reply });
+        currentPrompt = `[ผลลัพธ์จาก Tool "${parsed.tool}"]\n${toolResult}\n\nกรุณาสรุปคำตอบให้ผู้ใช้เป็นภาษาไทย (หากจำเป็นต้องค้นหาเพิ่ม สามารถเรียก Tool อีกครั้งได้ หรือตอบคำถามทันที)`;
+        continue;
       }
 
-      const isGemma = activeModel.toLowerCase().includes('gemma');
-      const chatMessages = isGemma
-        ? [
-            ...recentHistory.map((m) => ({
-              role: m.role,
-              content: m.text,
-            })),
-            {
-              role: 'user',
-              content: `${systemInstruction}\n\n---\nคำถามจากผู้ใช้: ${userPrompt}`,
-            },
-          ]
-        : [
-            { role: 'system', content: systemInstruction },
-            ...recentHistory.map((m) => ({
-              role: m.role,
-              content: m.text,
-            })),
-            { role: 'user', content: userPrompt },
-          ];
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model: activeModel || 'gpt-4o-mini',
-          messages: chatMessages,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(
-          data.error?.message ||
-            data.message ||
-            `AI API Error (${res.status})`
-        );
-      }
-      return (
-        data.choices?.[0]?.message?.content ||
-        'ไม่สามารถประมวลผลคำตอบจากผู้ให้บริการ AI ได้'
-      );
+      // Malformed JSON or unknown tool: remember fallback for this model & use full context seamlessly
+      rememberToolFallback();
+      setLoadingStatus('กำลังค้นข้อมูลเพิ่มเติม...');
+      return await callAiTransport(fullSystemInstruction, recentHistory, userPrompt);
     }
 
-    // Google Gemini API direct
-    const geminiModel = activeModel || 'gemini-2.0-flash';
-    const baseUrl = (
-      activeEndpoint || 'https://generativelanguage.googleapis.com/v1beta'
-    ).replace(/\/$/, '');
-    const url = `${baseUrl}/models/${encodeURIComponent(
-      geminiModel
-    )}:generateContent?key=${encodeURIComponent(browserKey || cleanKey)}`;
-
-    // Sanitize contents for Gemini multiturn conversation rules:
-    // 1) Must start with 'user' role
-    // 2) Must alternate roles (cannot have adjacent turns of same role)
-    const rawTurns = recentHistory.map((m) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.text }],
-    }));
-    rawTurns.push({
-      role: 'user',
-      parts: [{ text: userPrompt }],
-    });
-
-    while (rawTurns.length > 0 && rawTurns[0].role === 'model') {
-      rawTurns.shift();
-    }
-
-    const sanitizedContents = [];
-    for (const turn of rawTurns) {
-      if (
-        sanitizedContents.length > 0 &&
-        sanitizedContents[sanitizedContents.length - 1].role === turn.role
-      ) {
-        sanitizedContents[sanitizedContents.length - 1].parts[0].text +=
-          `\n\n${turn.parts[0].text}`;
-      } else {
-        sanitizedContents.push(turn);
-      }
-    }
-    if (sanitizedContents.length === 0) {
-      sanitizedContents.push({ role: 'user', parts: [{ text: userPrompt }] });
-    }
-
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: systemInstruction }],
-        },
-        contents: sanitizedContents,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(
-        data.error?.message || `Gemini API Error (${res.status})`
-      );
-    }
-    return (
-      data.candidates?.[0]?.content?.parts?.[0]?.text ||
-      'ไม่สามารถประมวลผลคำตอบจาก Gemini ได้'
-    );
+    // Exceeded max tool steps without final text answer: fall back to full context
+    rememberToolFallback();
+    setLoadingStatus('กำลังสรุปข้อมูลจากบริบททั้งหมด...');
+    return await callAiTransport(fullSystemInstruction, recentHistory, userPrompt);
   };
 
   const handleSend = async (customPrompt = null) => {
@@ -1408,7 +1818,7 @@ ${sprintContextText}`;
                 {loading && (
                   <div className="flex justify-start">
                     <div className="bg-canvas-soft border border-hairline rounded-md px-3.5 py-2 text-caption-mono text-mute animate-pulse">
-                      กำลังประมวลผลบน {providerBadgeName}...
+                      {loadingStatus || `กำลังประมวลผลบน ${providerBadgeName}...`}
                     </div>
                   </div>
                 )}
