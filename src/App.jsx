@@ -1603,18 +1603,18 @@ export default function App() {
             </div>
           </div>
 
-          {/* Center Nav Tabs (tab-ghost pills on xl+) */}
+          {/* Center Nav Tabs (tab-ghost pills on >= 1400px) */}
           <SlidingTabs
             tabs={navTabs}
             activeId={activeTab}
             onChange={handleTabChange}
             onAnimationComplete={handleTabAnimationComplete}
-            className="hidden xl:flex shrink-0 items-center gap-1 bg-canvas-soft p-1 rounded-pill-sm border border-hairline"
-            tabClassName="px-3.5 py-1.5 text-body-sm"
+            className="hidden min-[1400px]:flex shrink-0 items-center gap-1 bg-canvas-soft p-1 rounded-pill-sm border border-hairline"
+            tabClassName="px-3 py-1.5 text-body-sm"
           />
 
           {/* Right Nav CTAs */}
-          <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
+          <div className="min-[1400px]:flex-1 flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 min-w-0">
             {session.mode === 'csv' && (
               <>
                 <input
@@ -1677,13 +1677,13 @@ export default function App() {
           </div>
         </div>
 
-        {/* Sticky Mobile & Tablet Tab Bar (< xl screens) */}
+        {/* Sticky Mobile, Tablet & Compact Desktop Tab Bar (< 1400px screens) */}
         <SlidingTabs
           tabs={navTabs}
           activeId={activeTab}
           onChange={handleTabChange}
           onAnimationComplete={handleTabAnimationComplete}
-          className="flex xl:hidden items-center md:justify-center gap-1.5 overflow-x-auto no-scrollbar px-3.5 sm:px-6 py-2 border-t border-hairline bg-canvas-soft/80"
+          className="flex min-[1400px]:hidden items-center md:justify-center gap-1.5 overflow-x-auto no-scrollbar px-3.5 sm:px-6 py-2 border-t border-hairline bg-canvas-soft/80"
           tabClassName="px-3 py-1.5 text-caption sm:text-body-sm border border-hairline"
         />
       </header>
