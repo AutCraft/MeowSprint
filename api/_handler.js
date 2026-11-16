@@ -922,7 +922,7 @@ export async function handleApiRequest(req, res) {
           } else if (ep.includes('deepseek.com') || process.env.DEEPSEEK_API_KEY) {
             effectiveModel = 'deepseek-chat';
           } else {
-            effectiveModel = 'google/gemma-4-31b-it';
+            effectiveModel = 'nvidia/glm-5.3-flash-nvfp4';
           }
         }
       }
@@ -1357,15 +1357,42 @@ export async function handleApiRequest(req, res) {
       const iterClause = allSprints
         ? ''
         : ` AND [System.IterationPath] UNDER '${escapedIter}'`;
-      const wiqlQuery = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project${iterClause}${areaClause} ORDER BY [Microsoft.VSTS.Common.BacklogPriority] ASC, [System.Id] ASC`;
-
-      const wiqlData = await adoFetch(
-        `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/wit/wiql?api-version=7.1`,
-        {
+      const wiqlUrl = `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/wit/wiql?api-version=7.1`;
+      const runWiql = async (extraClause = '') => {
+        const query = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project${iterClause}${areaClause}${extraClause} ORDER BY [Microsoft.VSTS.Common.BacklogPriority] ASC, [System.Id] ASC`;
+        return adoFetch(wiqlUrl, {
           method: 'POST',
-          body: JSON.stringify({ query: wiqlQuery }),
+          body: JSON.stringify({ query }),
+        });
+      };
+
+      let wiqlData;
+      try {
+        wiqlData = await runWiql();
+      } catch (wiqlErr) {
+        const msg = String(wiqlErr?.message || '');
+        const isSizeLimit =
+          msg.includes('VS402337') ||
+          msg.includes('WorkItemTrackingQueryResultSizeLimitExceededException');
+        if (!isSizeLimit) throw wiqlErr;
+
+        // Narrow query by recent ChangedDate windows when project/area exceeds Azure DevOps 20,000 item limit
+        for (const days of [180, 90, 30, 7]) {
+          try {
+            wiqlData = await runWiql(` AND [System.ChangedDate] >= @today - ${days}`);
+            break;
+          } catch (retryErr) {
+            const retryMsg = String(retryErr?.message || '');
+            const stillTooLarge =
+              retryMsg.includes('VS402337') ||
+              retryMsg.includes('WorkItemTrackingQueryResultSizeLimitExceededException');
+            if (!stillTooLarge) throw retryErr;
+          }
         }
-      );
+        if (!wiqlData) {
+          wiqlData = { workItems: [] };
+        }
+      }
 
       const workItemIds = (wiqlData.workItems || []).map((w) => w.id);
       const rawItems = await fetchWorkItemsByIds(workItemIds);

@@ -338,10 +338,10 @@ const PROVIDER_PRESETS = {
   },
   custom: {
     label: 'Custom / เจ้าอื่นๆ (TokenMe, OpenRouter, Groq, DeepSeek, Ollama)',
-    defaultModel: 'google/gemma-4-31b-it',
+    defaultModel: 'nvidia/glm-5.3-flash-nvfp4',
     defaultEndpoint: 'https://api.tokenme.limited/api/v1/chat/completions',
     keyPlaceholder: 'กรอก API Key ของผู้ให้บริการ (เช่น TokenMe API Key)',
-    modelHint: 'เช่น google/gemma-4-31b-it, deepseek-chat, llama-3.3-70b-versatile',
+    modelHint: 'เช่น nvidia/glm-5.3-flash-nvfp4, deepseek-chat, llama-3.3-70b-versatile',
   },
 };
 
@@ -349,7 +349,7 @@ const CUSTOM_QUICK_PRESETS = [
   {
     name: 'TokenMe',
     endpoint: 'https://api.tokenme.limited/api/v1/chat/completions',
-    model: 'google/gemma-4-31b-it',
+    model: 'nvidia/glm-5.3-flash-nvfp4',
   },
   {
     name: 'OpenRouter',
@@ -1295,6 +1295,11 @@ export default function AIChatBot({
           if (proxyData?.error) {
             throw new Error(proxyData.error);
           }
+          if (isDefault) {
+            throw new Error(
+              `ไม่สามารถเรียก AI ค่าเริ่มต้นของระบบได้ (HTTP ${proxyRes.status})`
+            );
+          }
         } catch (proxyErr) {
           if (
             proxyErr.message &&
@@ -1407,13 +1412,24 @@ export default function AIChatBot({
       }
 
       // Google Gemini API direct
+      if (isDefault || provider !== 'gemini') {
+        throw new Error(
+          'ไม่สามารถเชื่อมต่อ AI Proxy ของระบบได้ กรุณาตรวจสอบเซิร์ฟเวอร์หรือตั้งค่า API Token ด้วยตนเอง'
+        );
+      }
+      const geminiKey = browserKey || cleanKey;
+      if (!geminiKey) {
+        throw new Error(
+          'ไม่พบ API Key สำหรับ Google Gemini กรุณากรอก API Token ในตั้งค่า AI'
+        );
+      }
       const geminiModel = activeModel || 'gemini-2.0-flash';
       const baseUrl = (
         activeEndpoint || 'https://generativelanguage.googleapis.com/v1beta'
       ).replace(/\/$/, '');
       const url = `${baseUrl}/models/${encodeURIComponent(
         geminiModel
-      )}:generateContent?key=${encodeURIComponent(browserKey || cleanKey)}`;
+      )}:generateContent?key=${encodeURIComponent(geminiKey)}`;
 
       const rawTurns = historyMsgs.map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
