@@ -381,8 +381,56 @@ const CUSTOM_QUICK_PRESETS = [
 /**
  * Discord-style inline & block Markdown renderer for AI Chat messages.
  * Supports: ***bold italic***, **bold**, __underline__, *italic*, _italic_, ~~strikethrough~~,
- * `inline code`, ```code blocks```, ### headings, > blockquotes, and bullet/numbered lists.
+ * `inline code`, ```code blocks```, ### headings, > blockquotes, bullet/numbered lists, and tables.
  */
+function splitMarkdownTableRow(line) {
+  let trimmed = line.trim();
+  if (trimmed.startsWith('|')) {
+    trimmed = trimmed.slice(1);
+  }
+  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  const cells = [];
+  let current = '';
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') {
+      current += '|';
+      i++;
+    } else if (trimmed[i] === '|') {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += trimmed[i];
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseTableAlignments(separatorLine) {
+  if (!separatorLine || !separatorLine.includes('|')) return null;
+  const cells = splitMarkdownTableRow(separatorLine);
+  if (cells.length === 0) return null;
+  const alignments = [];
+  for (const cell of cells) {
+    if (!/^:?-{1,}:?$/.test(cell)) return null;
+    if (cell.startsWith(':') && cell.endsWith(':')) {
+      alignments.push('center');
+    } else if (cell.endsWith(':')) {
+      alignments.push('right');
+    } else {
+      alignments.push('left');
+    }
+  }
+  return alignments;
+}
+
+const TABLE_ALIGN_CLASS = {
+  left: 'text-left',
+  center: 'text-center',
+  right: 'text-right',
+};
 function parseDiscordInline(text, keyPrefix = 'in', onSelectCard) {
   if (!text) return null;
   const tokenRegex =
@@ -502,104 +550,202 @@ function DiscordMarkdownMessage({ text, isUser = false, onSelectCard }) {
         }
 
         const lines = block.split('\n');
+        const elements = [];
+
+        for (let lIdx = 0; lIdx < lines.length; lIdx++) {
+          const line = lines[lIdx];
+          const trimmed = line.trim();
+
+          if (!trimmed) {
+            elements.push(<div key={`ln-${lIdx}`} className="h-1.5" />);
+            continue;
+          }
+
+          // Markdown table: header row + separator row (|---|---|) + optional body rows
+          if (trimmed.includes('|') && lIdx + 1 < lines.length) {
+            const alignments = parseTableAlignments(lines[lIdx + 1]);
+            if (alignments) {
+              const headers = splitMarkdownTableRow(line);
+              if (headers.length === alignments.length) {
+                const rows = [];
+                let rowIdx = lIdx + 2;
+                while (rowIdx < lines.length) {
+                  const rowTrimmed = lines[rowIdx].trim();
+                  if (
+                    !rowTrimmed ||
+                    !rowTrimmed.includes('|') ||
+                    /^(#{1,4}\s+|>\s?|-{3,}|\*{3,})/.test(rowTrimmed)
+                  ) {
+                    break;
+                  }
+                  rows.push(splitMarkdownTableRow(lines[rowIdx]));
+                  rowIdx++;
+                }
+
+                elements.push(
+                  <div
+                    key={`tbl-${lIdx}`}
+                    className="my-1.5 overflow-x-auto rounded-sm border border-hairline bg-canvas"
+                  >
+                    <table className="w-full border-collapse text-[12px]">
+                      <thead className="bg-canvas-soft-2 border-b border-hairline">
+                        <tr>
+                          {headers.map((header, hIdx) => (
+                            <th
+                              key={`th-${lIdx}-${hIdx}`}
+                              className={`px-2.5 py-1.5 font-semibold text-ink whitespace-nowrap border-r last:border-r-0 border-hairline/60 ${
+                                TABLE_ALIGN_CLASS[alignments[hIdx]] || 'text-left'
+                              }`}
+                            >
+                              {parseDiscordInline(
+                                header,
+                                `th-${bIdx}-${lIdx}-${hIdx}`,
+                                onSelectCard
+                              )}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      {rows.length > 0 && (
+                        <tbody className="divide-y divide-hairline/60">
+                          {rows.map((row, rIdx) => (
+                            <tr
+                              key={`tr-${lIdx}-${rIdx}`}
+                              className="hover:bg-canvas-soft/60 transition-colors"
+                            >
+                              {headers.map((_, cIdx) => (
+                                <td
+                                  key={`td-${lIdx}-${rIdx}-${cIdx}`}
+                                  className={`px-2.5 py-1.5 text-body border-r last:border-r-0 border-hairline/40 align-top ${
+                                    TABLE_ALIGN_CLASS[alignments[cIdx]] ||
+                                    'text-left'
+                                  }`}
+                                >
+                                  {parseDiscordInline(
+                                    row[cIdx] ?? '',
+                                    `td-${bIdx}-${lIdx}-${rIdx}-${cIdx}`,
+                                    onSelectCard
+                                  )}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      )}
+                    </table>
+                  </div>
+                );
+
+                lIdx = rowIdx - 1;
+                continue;
+              }
+            }
+          }
+
+          // Horizontal rule
+          if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
+            elements.push(
+              <hr key={`ln-${lIdx}`} className="border-hairline my-1.5" />
+            );
+            continue;
+          }
+
+          // Headings (#, ##, ###)
+          const headingMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
+          if (headingMatch) {
+            const level = headingMatch[1].length;
+            const hText = headingMatch[2];
+            elements.push(
+              <div
+                key={`ln-${lIdx}`}
+                className={`font-semibold text-ink pt-1 ${
+                  level === 1
+                    ? 'text-body-md'
+                    : level === 2
+                    ? 'text-body-sm'
+                    : 'text-caption uppercase tracking-wide text-body'
+                }`}
+              >
+                {parseDiscordInline(hText, `h-${bIdx}-${lIdx}`, onSelectCard)}
+              </div>
+            );
+            continue;
+          }
+
+          // Blockquote (> ...)
+          if (trimmed.startsWith('>')) {
+            const quoteText = trimmed.replace(/^>\s?/, '');
+            elements.push(
+              <div
+                key={`ln-${lIdx}`}
+                className="pl-2.5 border-l-2 border-link/60 text-body italic"
+              >
+                {parseDiscordInline(quoteText, `q-${bIdx}-${lIdx}`, onSelectCard)}
+              </div>
+            );
+            continue;
+          }
+
+          // Unordered list (- item or * item or • item)
+          const ulMatch = line.match(/^(\s*)([-*•])\s+(.*)$/);
+          if (ulMatch) {
+            const indent = Math.min(3, Math.floor(ulMatch[1].length / 2));
+            elements.push(
+              <div
+                key={`ln-${lIdx}`}
+                style={{ paddingLeft: `${indent * 12}px` }}
+                className="flex items-start gap-1.5"
+              >
+                <span className="text-link font-bold select-none mt-0.5">
+                  •
+                </span>
+                <span className="flex-1 min-w-0">
+                  {parseDiscordInline(
+                    ulMatch[3],
+                    `ul-${bIdx}-${lIdx}`,
+                    onSelectCard
+                  )}
+                </span>
+              </div>
+            );
+            continue;
+          }
+
+          // Ordered list (1. item)
+          const olMatch = line.match(/^(\s*)(\d+\.)\s+(.*)$/);
+          if (olMatch) {
+            const indent = Math.min(3, Math.floor(olMatch[1].length / 2));
+            elements.push(
+              <div
+                key={`ln-${lIdx}`}
+                style={{ paddingLeft: `${indent * 12}px` }}
+                className="flex items-start gap-1.5"
+              >
+                <span className="font-mono text-caption text-ink font-semibold select-none shrink-0">
+                  {olMatch[2]}
+                </span>
+                <span className="flex-1 min-w-0">
+                  {parseDiscordInline(
+                    olMatch[3],
+                    `ol-${bIdx}-${lIdx}`,
+                    onSelectCard
+                  )}
+                </span>
+              </div>
+            );
+            continue;
+          }
+
+          elements.push(
+            <div key={`ln-${lIdx}`}>
+              {parseDiscordInline(line, `p-${bIdx}-${lIdx}`, onSelectCard)}
+            </div>
+          );
+        }
+
         return (
           <div key={`tb-${bIdx}`} className="space-y-1">
-            {lines.map((line, lIdx) => {
-              const trimmed = line.trim();
-              if (!trimmed) {
-                return <div key={`ln-${lIdx}`} className="h-1.5" />;
-              }
-
-              // Horizontal rule
-              if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
-                return (
-                  <hr
-                    key={`ln-${lIdx}`}
-                    className="border-hairline my-1.5"
-                  />
-                );
-              }
-
-              // Headings (#, ##, ###)
-              const headingMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
-              if (headingMatch) {
-                const level = headingMatch[1].length;
-                const hText = headingMatch[2];
-                return (
-                  <div
-                    key={`ln-${lIdx}`}
-                    className={`font-semibold text-ink pt-1 ${
-                      level === 1
-                        ? 'text-body-md'
-                        : level === 2
-                        ? 'text-body-sm'
-                        : 'text-caption uppercase tracking-wide text-body'
-                    }`}
-                  >
-                    {parseDiscordInline(hText, `h-${bIdx}-${lIdx}`, onSelectCard)}
-                  </div>
-                );
-              }
-
-              // Blockquote (> ...)
-              if (trimmed.startsWith('>')) {
-                const quoteText = trimmed.replace(/^>\s?/, '');
-                return (
-                  <div
-                    key={`ln-${lIdx}`}
-                    className="pl-2.5 border-l-2 border-link/60 text-body italic"
-                  >
-                    {parseDiscordInline(quoteText, `q-${bIdx}-${lIdx}`, onSelectCard)}
-                  </div>
-                );
-              }
-
-              // Unordered list (- item or * item or • item)
-              const ulMatch = line.match(/^(\s*)([-*•])\s+(.*)$/);
-              if (ulMatch) {
-                const indent = Math.min(3, Math.floor(ulMatch[1].length / 2));
-                return (
-                  <div
-                    key={`ln-${lIdx}`}
-                    style={{ paddingLeft: `${indent * 12}px` }}
-                    className="flex items-start gap-1.5"
-                  >
-                    <span className="text-link font-bold select-none mt-0.5">
-                      •
-                    </span>
-                    <span className="flex-1 min-w-0">
-                      {parseDiscordInline(ulMatch[3], `ul-${bIdx}-${lIdx}`, onSelectCard)}
-                    </span>
-                  </div>
-                );
-              }
-
-              // Ordered list (1. item)
-              const olMatch = line.match(/^(\s*)(\d+\.)\s+(.*)$/);
-              if (olMatch) {
-                const indent = Math.min(3, Math.floor(olMatch[1].length / 2));
-                return (
-                  <div
-                    key={`ln-${lIdx}`}
-                    style={{ paddingLeft: `${indent * 12}px` }}
-                    className="flex items-start gap-1.5"
-                  >
-                    <span className="font-mono text-caption text-ink font-semibold select-none shrink-0">
-                      {olMatch[2]}
-                    </span>
-                    <span className="flex-1 min-w-0">
-                      {parseDiscordInline(olMatch[3], `ol-${bIdx}-${lIdx}`, onSelectCard)}
-                    </span>
-                  </div>
-                );
-              }
-
-              return (
-                <div key={`ln-${lIdx}`}>
-                  {parseDiscordInline(line, `p-${bIdx}-${lIdx}`, onSelectCard)}
-                </div>
-              );
-            })}
+            {elements}
           </div>
         );
       })}
