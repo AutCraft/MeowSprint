@@ -259,7 +259,9 @@ export default function TeamScheduleView({
       const isTeamHoliday =
         customOverride !== undefined ? Boolean(customOverride) : defaultIsHoliday;
       const holidayName = isTeamHoliday
-        ? matchedHoliday?.name || 'วันหยุดที่เลือกเพิ่มเติม'
+        ? (typeof customOverride === 'string' && customOverride.trim()
+            ? customOverride.trim()
+            : matchedHoliday?.name || 'วันหยุดที่เลือกเพิ่มเติม')
         : null;
 
       days.push({
@@ -1491,17 +1493,6 @@ export default function TeamScheduleView({
             <span className="text-caption-mono uppercase text-mute">
               SPRINT CAP ({baseWorkingDays}D × 6H)
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                if (onOpenConfigModal) onOpenConfigModal();
-                else setShowHolidayPicker((v) => !v);
-              }}
-              className="text-[11px] font-mono text-link hover:underline inline-flex items-center gap-1"
-            >
-              <Calendar className="w-3 h-3" />
-              <span>ตั้งค่าวันหยุด (ปฏิทิน)</span>
-            </button>
           </div>
           <div className="text-display-md text-ink mt-1 font-mono">
             <AnimatedCounter value={baseWorkingDays * 6} suffix="h/คน" />{' '}

@@ -101,7 +101,9 @@ export default function MemberProfileModal({
             ? Boolean(customOverride)
             : defaultIsHoliday;
         const holidayName = isTeamHoliday
-          ? matchedHoliday?.name || 'วันหยุดที่เลือกเพิ่มเติม'
+          ? (typeof customOverride === 'string' && customOverride.trim()
+              ? customOverride.trim()
+              : matchedHoliday?.name || 'วันหยุดที่เลือกเพิ่มเติม')
           : null;
 
         days.push({

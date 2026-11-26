@@ -3246,7 +3246,7 @@ export default function App() {
                           const dow = d.getUTCDay();
                           const custom = customHolidaysMap[key];
                           const isHoliday =
-                            custom === true || (custom !== false && (dow === 0 || dow === 6));
+                            Boolean(custom) || (custom !== false && (dow === 0 || dow === 6));
                           if (!isHoliday) sprintWorkDays++;
                           d.setUTCDate(d.getUTCDate() + 1);
                           guard++;

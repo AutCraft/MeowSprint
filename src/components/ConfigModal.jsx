@@ -15,6 +15,7 @@ import {
   FileText,
   Loader2,
   ShieldCheck,
+  Save,
 } from 'lucide-react';
 import { toDateKey } from '../utils/workItemHelpers.js';
 
@@ -539,6 +540,69 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
               {calendarDays.map((d, idx) => {
                 const isHoliday = d.isCustomHoliday;
                 const isWorkingOverride = d.isCustomWorkingDay;
+                const isEditingCell = d.isCurrentMonth && activeDateKey === d.key;
+
+                if (isEditingCell) {
+                  return (
+                    <div
+                      key={`${d.key}-${idx}`}
+                      className="min-h-[52px] sm:min-h-[64px] p-1 sm:p-1.5 rounded-sm border bg-error-soft text-error-deep border-error ring-2 ring-error/40 shadow-xs flex flex-col justify-between gap-1"
+                    >
+                      <div className="flex items-center justify-between gap-0.5 w-full">
+                        <span className="text-caption-mono font-bold text-error-deep leading-none">
+                          {d.dayNum}
+                        </span>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const trimmed = customHolidayTitle.trim();
+                              onToggleHolidayDate?.(d.key, trimmed || 'วันหยุด');
+                              setActiveDateKey(null);
+                              setCustomHolidayTitle('');
+                            }}
+                            className="p-0.5 rounded-xs bg-canvas text-success hover:bg-success hover:text-white border border-success/40 transition-colors"
+                            title="บันทึกโน้ตวันหยุด"
+                          >
+                            <Save className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onToggleHolidayDate?.(d.key, false);
+                              setActiveDateKey(null);
+                              setCustomHolidayTitle('');
+                            }}
+                            className="p-0.5 rounded-xs bg-canvas text-error-deep hover:bg-error hover:text-white border border-error/30"
+                            title="ยกเลิกวันหยุดวันนี้"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        value={customHolidayTitle}
+                        onChange={(e) => setCustomHolidayTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const trimmed = customHolidayTitle.trim();
+                            onToggleHolidayDate?.(d.key, trimmed || 'วันหยุด');
+                            setActiveDateKey(null);
+                            setCustomHolidayTitle('');
+                          } else if (e.key === 'Escape') {
+                            e.stopPropagation();
+                            setActiveDateKey(null);
+                            setCustomHolidayTitle('');
+                          }
+                        }}
+                        autoFocus
+                        className="w-full p-0 bg-transparent border-0 text-[10px] font-mono font-medium text-error-deep focus:outline-none"
+                      />
+                    </div>
+                  );
+                }
 
                 return (
                   <button
@@ -546,10 +610,20 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                     type="button"
                     disabled={!d.isCurrentMonth}
                     onClick={() => {
-                      if (d.isCurrentMonth && onToggleHolidayDate) {
-                        onToggleHolidayDate(d.key, !isHoliday);
+                      if (!d.isCurrentMonth) return;
+                      if (!isHoliday && onToggleHolidayDate) {
+                        onToggleHolidayDate(d.key, 'วันหยุด');
                       }
+                      setActiveDateKey(d.key);
+                      setCustomHolidayTitle(
+                        typeof customHolidaysMap?.[d.key] === 'string' &&
+                          customHolidaysMap[d.key].trim() &&
+                          customHolidaysMap[d.key].trim() !== 'วันหยุด'
+                          ? customHolidaysMap[d.key]
+                          : ''
+                      );
                     }}
+                    title={isHoliday ? d.holidayName || 'วันหยุด' : d.key}
                     className={`min-h-[52px] sm:min-h-[64px] p-1 sm:p-1.5 rounded-sm border text-left flex flex-col justify-between transition-all ${
                       !d.isCurrentMonth
                         ? 'opacity-30 bg-canvas-soft/30 border-transparent cursor-default'
@@ -580,7 +654,9 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                     <div className="text-[10px] truncate max-w-full font-mono mt-0.5">
                       {isHoliday ? (
                         <span className="text-error-deep font-medium truncate block">
-                          วันหยุด
+                          {typeof customHolidaysMap?.[d.key] === 'string' && customHolidaysMap[d.key].trim()
+                            ? customHolidaysMap[d.key]
+                            : 'วันหยุด'}
                         </span>
                       ) : d.isToday ? (
                         <span className="text-link-deep font-semibold truncate block">
