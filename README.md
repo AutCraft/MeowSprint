@@ -9,7 +9,7 @@
   <p>แดชบอร์ดบริหารจัดการ Sprint และติดตามสถานะงานบน Azure DevOps (รองรับโหมด Access Code, อัปโหลด CSV และเชื่อมต่อ API)<br/>ใช้งานง่าย สวยงาม วิเคราะห์รอบ Sprint, ตารางงานทีม, วันหยุด, Workload รายบุคคล, Pull Requests และ AI Assistant เจาะลึกได้ในที่เดียว</p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-Beta_1.1-blue?style=flat-square" alt="Beta 1.1" />
+    <img src="https://img.shields.io/badge/Version-Beta_1.2-blue?style=flat-square" alt="Beta 1.2" />
     <img src="https://img.shields.io/badge/React-18.3.1-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React" />
     <img src="https://img.shields.io/badge/Vite-5.4.21-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
     <img src="https://img.shields.io/badge/Tailwind_CSS-3.4.14-06B6D4?style=flat-square&logo=tailwind-css&logoColor=white" alt="Tailwind CSS" />
@@ -48,29 +48,33 @@ MeowSprint ออกแบบมาเพื่อแก้ปัญหาคว
 - **Azure DevOps Token (PAT):** รองรับการเชื่อมต่อผ่าน REST API v7.1 พร้อมระบบซ่อนแบบพับเก็บและเน้นย้ำความปลอดภัยแบบ Read-Only
 - **เลือกสรุปรวมหลายทีม (Multi-Team Checkbox):** ติ๊กเลือกดูหลายทีมพร้อมกันเพื่อดูผลสรุปรวมของการ์ดงาน, ความจุทีม (Capacity), และ Pull Requests ได้ทันที
 
-### 2. 📊 Executive Overview, Pie Charts & Animated Numbers
-- สรุปตัวชี้วัดสำคัญของ Sprint: การ์ดทั้งหมด, งานที่เสร็จแล้ว (`Done`), กำลังทำ (`In Progress`), ติดรีวิว (`Code Review`), และรอดำเนินการ (`To Do`)
-- **Animated Rolling Numbers:** ตัวเลขสรุป สถิติ และเปอร์เซ็นต์ในทุกหน้า แสดงผลด้วยเอฟเฟกต์ตัวเลขวิ่งลื่นไหล (60 FPS)
+### 2. 📊 Executive Overview, Animated Charts & Auto-Refresh
+- สรุปตัวชี้วัดสำคัญของ Sprint: การ์ดทั้งหมด, งานที่เสร็จแล้ว (`Done`), กำลังทำ (`In Progress`), ติดรีวิว (`Code Review` / `QA Review`), และรอดำเนินการ (`To Do`)
+- **Animated Rolling Numbers & Smooth Charts:** ตัวเลขสรุป (`AnimatedCounter`), แผนภูมิวงกลม (`DonutChart`), แถบ Progress Bar แนวนอน และแผนภูมิแท่ง Workload แนวตั้ง แสดงผลพร้อมแอนิเมชันลื่นไหล
+- **Auto-Refresh เมื่อกลับมาที่แท็บ:** หากเปิดแท็บทิ้งไว้นานเกิน 3 นาทีหรือเกิด Error โหลดข้อมูล เมื่อกลับมาที่แท็บจะโหลดข้อมูลล่าสุดให้อัตโนมัติ
 - **การ์ดข้อมูลไม่ครบ (Incomplete Data Tracker):** กรองเฉพาะการ์ด **Task** และ **Bug** ที่ยังไม่ได้ระบุผู้รับผิดชอบ (`Unassigned`) หรือยังไม่ได้กรอกชั่วโมง `Planned Effort` (`0h`) พร้อมปุ่มคลิกไปดูตารางการ์ดเหล่านั้นได้ทันที
 - **แผนภูมิวงกลม (Donut / Pie Charts):** แสดงสัดส่วนสถานะงานและประเภทการ์ด (`Task` / `Bug` / `Test` / `PBI`)
 
-### 3. 📅 Team Schedule, Timeline เส้นตารางต่อเนื่อง & Smart Capacity
+### 3. 📅 Team Schedule, Timeline เส้นตารางต่อเนื่อง & Hybrid Holiday Import
 - **Timeline Table ดีไซน์ประณีต:** เส้นแบ่งคอลัมน์วันแนวตั้ง (`border-hairline`) วิ่งต่อเนื่องตลอดทั้งแนวตารางอยู่ข้างหลังแถบงาน โดยแถบงานสีจะลอยอยู่ด้านหน้า (`z-10`) เชื่อมต่อกันแบบไร้รอยต่อ
 - **ตั้งค่าวันหยุดและชั่วโมงทำงาน (Custom Holidays & Daily Hours Modal):**
   - ดึงวันหยุดราชการไทยอัตโนมัติจาก MyHora API
+  - **นำเข้าวันหยุดแบบ Hybrid (Hybrid Holiday Import):** รองรับการอัปโหลดไฟล์ปฏิทินมาตรฐาน (`.ics`, `.json` พร้อมตัวอย่างรูปแบบใน UI) และเมื่อยืนยันใช้งานใน AI Chat แล้ว สามารถอัปโหลดไฟล์ข้อความ (`.csv`, `.txt`, `.md`), **รูปภาพ (`.png`, `.jpg`, `.webp`)**, **PDF (`.pdf`)** หรือวางประกาศวันหยุดทุกภาษาให้ AI แกะพร้อมหน้า Preview ติ๊กเลือกก่อนบันทึก
   - มีหน้าต่างปฏิทินให้คลิกเลือก/ยกเลิกวันหยุดพิเศษของทีมได้เอง พร้อมตั้งค่าชั่วโมงทำงานต่อวัน (Default Hours/Day)
 - **คำนวณชั่วโมงคงเหลือตามจริง:**
   - หักชั่วโมงของวันทำงานที่ผ่านไปแล้วออกอัตโนมัติ
   - หักชั่วโมงของงานที่ทำเสร็จแล้ว (`Done`) ออกจากเวลาที่ต้องทำทั้งหมด
 - **การ์ด Test ไม่นับว่าช้า:** ยกเว้นการ์ดประเภท **Test** ไม่ให้นับเป็นงานล่าช้า (`Overdue`)
 
-### 4. 🌳 PBIs Hierarchy & Smart Test Card Grouping
-- แสดงลำดับชั้นความสัมพันธ์ของงานตั้งแต่ระดับ **PBI / User Story ➜ Task / Bug**
-- **จัดกลุ่ม Test Card ใต้ Task เทสต์อัตโนมัติ:** ตรวจจับชื่องานรันเทสต์อย่างครอบคลุม ทั้ง `Execute Test`, `Dev-Test`, `dev-test`, `QA-Test`, `SIT-Test`, `UAT-Test`, `Testing`, `ทดสอบ`, `เทสระบบ` และนำการ์ดประเภท Test ของ PBI นั้นไปซ้อนไว้ใต้ Task ดังกล่าวเพื่อความเป็นระเบียบ
+### 4. 🌳 PBIs Hierarchy, Smart Test Grouping & QA Review
+- แสดงลำดับชั้นความสัมพันธ์ของงานตั้งแต่ระดับ **PBI / User Story ➜ Task / Bug** โดยเรียงลำดับตาม **Sprint Backlog (`BacklogPriority` / `StackRank`)** และคลิกเปิด **Card Detail Dialog** ได้ทุกแถว
+- **จัดกลุ่ม Test Card ใต้ Task เทสต์อัตโนมัติ:** ตรวจจับชื่องานรันเทสต์ (`Execute Test`, `Dev-Test`, `QA-Test`, `SIT-Test`, `UAT-Test`, `Testing`, `ทดสอบ`, `เทสระบบ`) และเสริมการจับคู่ย่อยด้วย Prefix `[...]` ด้านหน้าชื่อการ์ด (เช่น `[FE]`, `[BE]`, `[Android]`, `[iOS]`) เมื่อใน PBI มี ExecuteTest หลายใบ
+- **QA Review (ช่วย QA ติดตามงานรอตรวจ):** การ์ด Test ที่อยู่สถานะ `Code Review` จะแสดงป้าย **`QA Review`** โดยอัตโนมัติ พร้อมปุ่ม Filter ด่วน **`รอ QA ตรวจ`** และตัวเลขสรุป `· N รอ QA` บนหัวกลุ่ม ExecuteTest
 
-### 5. 🔍 Card Detail Modal
-- คลิกดูรายละเอียดการ์ดงานได้จากทุกหน้าจอ
+### 5. 🔍 Card Detail Modal (รองรับมุมมองเฉพาะการ์ด Test)
+- คลิกดูรายละเอียดการ์ดงานได้จากทุกหน้าจอ (รวมถึงหน้า PBI Hierarchy)
 - **แสดงข้อมูลครบถ้วน:** แสดง **Description (รายละเอียดงาน)** และ **Acceptance Criteria (เงื่อนไขตรวจรับ)** ที่ถอดรหัส HTML Tag ออกให้อ่านง่าย
+- **มุมมองเฉพาะการ์ด Test:** ซ่อนส่วน Hours/Effort และ Schedule ที่ไม่จำเป็น แล้วแสดง **Test Result**, **Test Type** และ **Test Steps (Action + Expected)** แทน
 - **Avatar & Initials Fallback:** หากไม่มีรูปโปรไฟล์ จะแสดงไอคอนชื่อย่อของสมาชิก
 - ปิดหน้าต่างได้ง่ายด้วยปุ่มกากบาทมุมบนขวา, คลิกพื้นที่ด้านนอก หรือกดปุ่ม `Esc`
 
@@ -79,15 +83,16 @@ MeowSprint ออกแบบมาเพื่อแก้ปัญหาคว
 - แสดงป้ายแจ้งเตือนทั้ง **PR ที่เป็น `DRAFT`** และ **การ์ดงานที่ยังเป็น `DRAFT`**
 - ประเมินสถานะ CI/CD Build Policies และ Pipeline Evaluation อย่างแม่นยำ
 
-### 7. 🤖 AI Sprint Assistant เจาะลึกระดับลึก (Deep Context & Pop Animation)
+### 7. 🤖 AI Sprint Assistant เจาะลึกระดับลึก (Deep Context, PRs & Multimodal)
 - **Pop-in Animation:** หน้าต่าง AI Chat เด้งเปิดขึ้นมาจากมุมล่างขวาด้วยแอนิเมชัน Pop Spring นุ่มนวล
 - **บริบทข้อมูลเจาะลึก (Deep Workspace Context):**
   - เข้าถึง **Description** และ **Acceptance Criteria** ของการ์ด
+  - ทราบข้อมูล **Pull Requests ที่เปิดอยู่** ว่าการ์ด `#ID` ไหนเปิด PR แล้ว PR เกี่ยวกับอะไร อยู่ Repo/Branch ไหน และใครสร้าง (ผ่าน Context + Tool `get_pull_requests`)
   - ทราบโครงสร้างลำดับชั้น (Parent PBI และ Child Tasks)
   - วิเคราะห์เปรียบเทียบข้อมูลย้อนหลังข้าม Sprint ได้อย่างแม่นยำ
   - ข้อมูลชั่วโมงงาน วันเริ่มต้น วันส่งมอบ และสถานะ Overdue
 - **Clickable Card References:** เมื่อ AI เอ่ยถึงการ์ด จะทำเป็นลิงก์ `#<id>` สีฟ้า ที่คลิกเพื่อเปิด Modal ดูการ์ดได้ทันที
-- **Default System Provider:** รองรับการเชื่อมต่อ AI ค่าเริ่มต้นของเซิร์ฟเวอร์โดยผู้ใช้ไม่ต้องกรอก API Key เอง
+- **Default System Provider:** รองรับการเชื่อมต่อ AI ค่าเริ่มต้นของเซิร์ฟเวอร์จาก `.env` โดยผู้ใช้ไม่ต้องกรอก API Key เอง
 - **รองรับ Multi-Provider:** Gemini, Claude, OpenAI, TokenMe, OpenRouter, Groq, DeepSeek และ Ollama Local
 
 ### 8. 🛡️ Zero-Trace Privacy & Data Cleanup
@@ -155,7 +160,7 @@ MeowSprint/
 │   ├── index.css                 # Custom Tailwind Styles, Pop Animations & Print Rules
 │   └── main.jsx                  # React Entry Point
 ├── .env.example                  # ตัวอย่างการกำหนดค่า Environment Variables
-├── package.json                  # Dependencies และ Scripts (v1.1.0-beta.1)
+├── package.json                  # Dependencies และ Scripts (v1.2.0-beta.1)
 ├── tailwind.config.js            # การตั้งค่าธีม โทนสี และฟอนต์
 ├── vite.config.js                # การตั้งค่า Vite และ Hot-sync .env API Middleware
 └── vercel.json                   # การตั้งค่า Deploy Serverless บน Vercel
