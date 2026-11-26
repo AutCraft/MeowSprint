@@ -4004,7 +4004,7 @@ export default function App() {
               MeowSprint · {config.project}
             </span>
             <span className="px-2 py-0.5 rounded-full bg-link-bg-soft/70 text-link-deep text-caption-mono font-semibold border border-link/30">
-              Beta 1.1
+              Beta 1.2
             </span>
           </div>
           <div className="text-caption-mono text-mute">

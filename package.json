@@ -1,6 +1,6 @@
 {
   "name": "meowsprint",
-  "version": "1.1.0-beta.1",
+  "version": "1.2.0-beta.1",
   "private": true,
   "description": "Azure DevOps sprint dashboard: team schedule, workload vs capacity, PR tracking, sprint reports, CSV import and a privacy-first AI assistant.",
   "homepage": "https://github.com/AutCraft/MeowSprint#readme",
