@@ -36,6 +36,7 @@ const VALID_AI_TOOLS = new Set([
   'search_cards',
   'get_card_detail',
   'get_member_workload',
+  'get_pull_requests',
 ]);
 
 /**
@@ -119,6 +120,7 @@ function executeAiTool(toolName, args, ctx) {
     allIterations = [],
     iterationName = '',
     capacities = [],
+    pullRequests = [],
   } = ctx;
   const MAX_TOOL_RESULTS = 40;
 
@@ -256,17 +258,99 @@ function executeAiTool(toolName, args, ctx) {
     const iterShort = card.iterationPath ? card.iterationPath.split('\\').pop() : iterationName;
     const desc = card.description ? String(card.description).slice(0, 1200) : '-';
     const ac = card.acceptanceCriteria ? String(card.acceptanceCriteria).slice(0, 1000) : '-';
+    const getPrLinkedIds = (pr) =>
+      Array.isArray(pr.linkedWorkItems)
+        ? pr.linkedWorkItems.map((wi) => Number(wi.id))
+        : Array.isArray(pr.linkedWorkItemIds)
+        ? pr.linkedWorkItemIds.map(Number)
+        : [];
+    const linkedPrs = pullRequests.filter((pr) => getPrLinkedIds(pr).includes(idNum));
+    const prLines =
+      linkedPrs.length > 0
+        ? `Pull Requests ที่ผูกอยู่ (${linkedPrs.length}):\n` +
+          linkedPrs
+            .map((pr) => {
+              const prId = pr.pullRequestId ?? pr.id;
+              const repo = pr.repository?.name || pr.repoName || '';
+              const prDesc = pr.description ? ` — ${String(pr.description).replace(/\s+/g, ' ').slice(0, 220)}` : '';
+              return `  • PR #${prId} [${repo}] "${pr.title}" (${pr.sourceBranch} → ${pr.targetBranch}) โดย ${pr.createdBy?.name || 'Unknown'} [${pr.isDraft ? 'Draft' : pr.status}]${prDesc}`;
+            })
+            .join('\n')
+        : card.hasPr
+        ? `Pull Request: มีการเปิด PR แล้ว (${card.prCount || 1} รายการ)`
+        : 'Pull Request: ยังไม่มี PR ที่เปิดอยู่';
     return [
       `รายละเอียดการ์ด #${card.id} [${typeMeta.label || card.type}] ${card.title}`,
       `State: ${card.state} | Assignee: ${card.assignedTo?.name || 'Unassigned'} | Sprint: ${iterShort}`,
       `Effort: Plan ${formatNumber(card.plannedEffort || 0)}h / Act ${formatNumber(card.actualEffort || 0)}h / Rem ${formatNumber(card.remainingWork || 0)}h`,
       card.parentId ? `Parent: #${card.parentId}` : '',
       Array.isArray(card.tags) && card.tags.length > 0 ? `Tags: ${card.tags.join(', ')}` : '',
+      prLines,
       `Description: ${desc}`,
       `Acceptance Criteria: ${ac}`,
     ]
       .filter(Boolean)
       .join('\n');
+  }
+
+  if (toolName === 'get_pull_requests') {
+    const getPrLinkedIds = (pr) =>
+      Array.isArray(pr.linkedWorkItems)
+        ? pr.linkedWorkItems.map((wi) => Number(wi.id))
+        : Array.isArray(pr.linkedWorkItemIds)
+        ? pr.linkedWorkItemIds.map(Number)
+        : [];
+    let list = Array.isArray(pullRequests) ? [...pullRequests] : [];
+    if (args.cardId) {
+      const targetId = Number(String(args.cardId).replace(/^#/, '').trim());
+      list = list.filter((pr) => getPrLinkedIds(pr).includes(targetId));
+    }
+    if (args.author) {
+      const a = String(args.author).toLowerCase().trim();
+      list = list.filter((pr) =>
+        String(pr.createdBy?.name || '').toLowerCase().includes(a)
+      );
+    }
+    if (args.repo) {
+      const r = String(args.repo).toLowerCase().trim();
+      list = list.filter((pr) =>
+        String(pr.repository?.name || pr.repoName || '').toLowerCase().includes(r)
+      );
+    }
+    if (args.query) {
+      const q = String(args.query).replace(/^#/, '').toLowerCase().trim();
+      list = list.filter(
+        (pr) =>
+          String(pr.pullRequestId ?? pr.id ?? '').includes(q) ||
+          String(pr.title || '').toLowerCase().includes(q) ||
+          String(pr.description || '').toLowerCase().includes(q) ||
+          String(pr.repository?.name || pr.repoName || '').toLowerCase().includes(q) ||
+          String(pr.sourceBranch || '').toLowerCase().includes(q) ||
+          getPrLinkedIds(pr).some((wid) => String(wid).includes(q))
+      );
+    }
+    const sliced = list.slice(0, 30);
+    if (sliced.length === 0) {
+      return `ไม่พบ Pull Request ที่ตรงเงื่อนไข (มี PR ที่เปิดอยู่ทั้งหมด ${pullRequests.length} รายการ)`;
+    }
+    return (
+      `รายการ Pull Requests ที่เปิดอยู่ (แสดง ${sliced.length} จาก ${list.length} รายการ):\n` +
+      sliced
+        .map((pr) => {
+          const prId = pr.pullRequestId ?? pr.id;
+          const repo = pr.repository?.name || pr.repoName || '';
+          const linkedIds = getPrLinkedIds(pr);
+          const linked =
+            linkedIds.length > 0
+              ? linkedIds.map((wid) => `#${wid}`).join(', ')
+              : 'ไม่ได้ผูกการ์ด';
+          const desc = pr.description
+            ? ` | รายละเอียด: ${String(pr.description).replace(/\s+/g, ' ').slice(0, 220)}`
+            : '';
+          return `- PR #${prId} [${repo}] ${pr.title} | ผู้สร้าง: ${pr.createdBy?.name || 'Unknown'} | Branch: ${pr.sourceBranch} → ${pr.targetBranch} | สถานะ: ${pr.isDraft ? 'Draft' : pr.status} | ผูกการ์ด: ${linked}${desc}`;
+        })
+        .join('\n')
+    );
   }
 
   if (toolName === 'get_member_workload') {
@@ -765,6 +849,7 @@ export default function AIChatBot({
   allSprintItems = [],
   analytics,
   capacities = [],
+  pullRequests = [],
   onSelectCard,
 }) {
   const project = propProject || config?.project || 'Project';
@@ -1215,6 +1300,30 @@ export default function AIChatBot({
       `Incomplete Task/Bug Cards (ข้อมูลไม่ครบ): ${incompleteItems.length} ใบ`,
       `=== ภาระงานสมาชิกในทีม (Team Workload) ===\n${assigneeLines || 'ไม่มีข้อมูลสมาชิก'}`,
       `=== ข้อมูล Capacity และวันหยุดของสมาชิก (Capacities & Days Off) ===\n${capacityLines || 'ไม่มีข้อมูล Capacity'}`,
+      `=== Pull Requests ที่เปิดอยู่ (${pullRequests.length} รายการ) ===\n${
+        pullRequests.length > 0
+          ? pullRequests
+              .slice(0, 20)
+              .map((pr) => {
+                const prId = pr.pullRequestId ?? pr.id;
+                const repo = pr.repository?.name || pr.repoName || '';
+                const linkedIds = Array.isArray(pr.linkedWorkItems)
+                  ? pr.linkedWorkItems.map((wi) => wi.id)
+                  : Array.isArray(pr.linkedWorkItemIds)
+                  ? pr.linkedWorkItemIds
+                  : [];
+                const linked =
+                  linkedIds.length > 0
+                    ? linkedIds.map((wid) => `#${wid}`).join(', ')
+                    : 'ไม่ได้ผูกการ์ด';
+                const desc = pr.description
+                  ? ` — ${String(pr.description).replace(/\s+/g, ' ').slice(0, 140)}`
+                  : '';
+                return `- PR #${prId} [${repo}] "${pr.title}" (${pr.sourceBranch} → ${pr.targetBranch}) โดย ${pr.createdBy?.name || 'Unknown'} | การ์ด: ${linked}${desc}`;
+              })
+              .join('\n')
+          : 'ไม่มีข้อมูล Pull Requests ที่เปิดอยู่'
+      }`,
     ];
 
     const compactOverviewContext = overviewLines.join('\n\n');
@@ -1224,7 +1333,7 @@ export default function AIChatBot({
     ].join('\n\n');
 
     return { sprintContextText, compactOverviewContext, combinedItems };
-  }, [project, selectedTeams, allTeams, iterationName, iteration, allIterations, items, allSprintItems, analytics, capacities]);
+  }, [project, selectedTeams, allTeams, iterationName, iteration, allIterations, items, allSprintItems, analytics, capacities, pullRequests]);
 
   const isConfigured = useMemo(() => {
     if (provider === 'default') return true;
@@ -1521,8 +1630,9 @@ ${sprintContextText}`;
 คุณมีเครื่องมือ (Tools) สำหรับค้นหาข้อมูลการ์ดและผู้รับผิดชอบจากโปรเจกต์ (หากข้อมูลภาพรวมด้านล่างเพียงพอแล้ว ให้ตอบผู้ใช้เป็นภาษาไทยทันทีโดยไม่ต้องเรียก Tool):
 1. "get_sprint_cards": ดูรายชื่อการ์ด ชื่อการ์ด และผู้ทำใน Sprint ที่ระบุ -> args: {"sprint": "ชื่อ Sprint", "state": "(optional)", "type": "(optional)", "assignee": "(optional)"}
 2. "search_cards": ค้นหาการ์ดจากคำค้น ID, ชื่อการ์ด, Description หรือชื่อคนทำ -> args: {"query": "คำค้น", "sprint": "(optional)", "assignee": "(optional)", "state": "(optional)"}
-3. "get_card_detail": ดูรายละเอียดเชิงลึก (Description, Acceptance Criteria, Effort, Parent) ของการ์ด 1 ใบ -> args: {"id": 12345}
+3. "get_card_detail": ดูรายละเอียดเชิงลึก (Description, Acceptance Criteria, Effort, Parent, Pull Requests ที่ผูกอยู่) ของการ์ด 1 ใบ -> args: {"id": 12345}
 4. "get_member_workload": ดูภาระงานและรายการการ์ดของสมาชิก -> args: {"name": "ชื่อสมาชิก", "sprint": "(optional)"}
+5. "get_pull_requests": ดูรายการ Pull Requests ที่เปิดอยู่ ว่าการ์ดไหนเปิด PR แล้ว PR เกี่ยวกับอะไร ใครสร้าง อยู่ repo/branch ไหน -> args: {"cardId": "(optional)", "author": "(optional)", "repo": "(optional)", "query": "(optional)"}
 
 วิธีเรียกใช้ Tool:
 หากต้องการข้อมูลเพิ่มเติม ให้ตอบเป็น JSON บรรทัดเดียวเท่านั้น (ห้ามอธิบายเพิ่ม):
@@ -1563,6 +1673,7 @@ ${compactOverviewContext}`;
           allIterations,
           iterationName,
           capacities,
+          pullRequests,
         });
         toolScratchpad.push({ role: 'user', text: currentPrompt });
         toolScratchpad.push({ role: 'assistant', text: reply });

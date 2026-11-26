@@ -501,6 +501,40 @@ function createAdoRequestHelpers({ org, project, pat }) {
     const activity = f['Microsoft.VSTS.Common.Activity'] || null;
     const severity = f['Microsoft.VSTS.Common.Severity'] || null;
 
+    // Parse Azure DevOps Test Steps (XML in Microsoft.VSTS.TCM.Steps or custom text field)
+    const rawTcmSteps = f['Microsoft.VSTS.TCM.Steps'] || '';
+    const testSteps = [];
+    if (rawTcmSteps && typeof rawTcmSteps === 'string') {
+      const stepMatches = rawTcmSteps.matchAll(/<step\b[^>]*>([\s\S]*?)<\/step>/gi);
+      for (const m of stepMatches) {
+        const inner = m[1] || '';
+        const params = [...inner.matchAll(/<parameterizedString[^>]*>([\s\S]*?)<\/parameterizedString>/gi)].map(
+          (pm) => {
+            // Unescape XML entities before stripping HTML
+            const unescaped = (pm[1] || '')
+              .replace(/&lt;/gi, '<')
+              .replace(/&gt;/gi, '>')
+              .replace(/&amp;/gi, '&')
+              .replace(/&quot;/gi, '"')
+              .replace(/&#39;/gi, "'");
+            return stripHtml(unescaped);
+          }
+        );
+        const action = params[0] || '';
+        const expected = params[1] || '';
+        if (action || expected) {
+          testSteps.push({ action, expected });
+        }
+      }
+    }
+    const rawCustomSteps =
+      f['Custom.TestSteps'] ||
+      f['Custom.Test_Steps'] ||
+      f['Custom.Steps'] ||
+      '';
+    const testStepsText =
+      testSteps.length === 0 && rawCustomSteps ? stripHtml(rawCustomSteps) : '';
+
     return {
       id: item.id,
       title: titleStr,
@@ -519,6 +553,10 @@ function createAdoRequestHelpers({ org, project, pat }) {
       iterationPath: f['System.IterationPath'] || '',
       parentId,
       priority: f['Microsoft.VSTS.Common.Priority'] ?? null,
+      backlogPriority:
+        f['Microsoft.VSTS.Common.BacklogPriority'] ??
+        f['Microsoft.VSTS.Common.StackRank'] ??
+        null,
       severity,
       activity,
       tags,
@@ -554,6 +592,8 @@ function createAdoRequestHelpers({ org, project, pat }) {
       pbiValidatorStatus: f['Custom.PBIValidatorStatus'] || null,
       testResult: f['Custom.Testresult'] || null,
       testType: f['Custom.Test_type'] || null,
+      testSteps,
+      testStepsText,
       webUrl: `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_workitems/edit/${item.id}`,
     };
   };
@@ -847,6 +887,7 @@ export async function handleApiRequest(req, res) {
         systemInstruction = '',
         messages = [],
         userPrompt = '',
+        attachment = null,
       } = body;
 
       const serverCfg = resolveAiServerConfig();
@@ -973,6 +1014,29 @@ export async function handleApiRequest(req, res) {
       if (effectiveProvider === 'claude') {
         const targetUrl =
           effectiveEndpoint || 'https://api.anthropic.com/v1/messages';
+        const claudeUserContent =
+          attachment?.base64 && attachment?.mimeType
+            ? [
+                attachment.mimeType === 'application/pdf'
+                  ? {
+                      type: 'document',
+                      source: {
+                        type: 'base64',
+                        media_type: 'application/pdf',
+                        data: attachment.base64,
+                      },
+                    }
+                  : {
+                      type: 'image',
+                      source: {
+                        type: 'base64',
+                        media_type: attachment.mimeType,
+                        data: attachment.base64,
+                      },
+                    },
+                { type: 'text', text: userPrompt || 'Extract holiday dates.' },
+              ]
+            : userPrompt;
         const upstreamRes = await fetchWithTimeout(targetUrl, {
           method: 'POST',
           headers: {
@@ -989,7 +1053,7 @@ export async function handleApiRequest(req, res) {
                 role: m.role === 'assistant' ? 'assistant' : 'user',
                 content: m.text || m.content || '',
               })),
-              { role: 'user', content: userPrompt },
+              { role: 'user', content: claudeUserContent },
             ],
           }),
         });
@@ -1042,17 +1106,25 @@ export async function handleApiRequest(req, res) {
           }
         }
 
-        // Add the current user prompt
+        // Add the current user prompt (and optional multimodal attachment)
+        const currentUserParts = [{ text: String(userPrompt || '').trim() || 'Extract holiday dates.' }];
+        if (attachment?.base64 && attachment?.mimeType) {
+          currentUserParts.push({
+            inlineData: {
+              mimeType: attachment.mimeType,
+              data: attachment.base64,
+            },
+          });
+        }
         if (
           contents.length > 0 &&
           contents[contents.length - 1].role === 'user'
         ) {
-          contents[contents.length - 1].parts[0].text +=
-            '\n\n' + String(userPrompt || '').trim();
+          contents[contents.length - 1].parts.push(...currentUserParts);
         } else {
           contents.push({
             role: 'user',
-            parts: [{ text: String(userPrompt || '').trim() }],
+            parts: currentUserParts,
           });
         }
 
@@ -1111,18 +1183,40 @@ export async function handleApiRequest(req, res) {
           role: m.role === 'assistant' ? 'assistant' : 'user',
           content: m.text || m.content || '',
         }));
+        const buildUserContent = (textContent) => {
+          if (!attachment?.base64 || !attachment?.mimeType) return textContent;
+          const dataUrl = `data:${attachment.mimeType};base64,${attachment.base64}`;
+          if (attachment.mimeType === 'application/pdf') {
+            return [
+              { type: 'text', text: textContent },
+              {
+                type: 'file',
+                file: {
+                  filename: attachment.name || 'holidays.pdf',
+                  file_data: dataUrl,
+                },
+              },
+            ];
+          }
+          return [
+            { type: 'text', text: textContent },
+            { type: 'image_url', image_url: { url: dataUrl } },
+          ];
+        };
         if (useSystemRole) {
           return [
             { role: 'system', content: systemInstruction },
             ...history,
-            { role: 'user', content: userPrompt },
+            { role: 'user', content: buildUserContent(userPrompt) },
           ];
         }
         return [
           ...history,
           {
             role: 'user',
-            content: `${systemInstruction}\n\n---\nคำถามจากผู้ใช้: ${userPrompt}`,
+            content: buildUserContent(
+              `${systemInstruction}\n\n---\nคำถามจากผู้ใช้: ${userPrompt}`
+            ),
           },
         ];
       };

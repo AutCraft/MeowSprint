@@ -18,6 +18,30 @@ export function isCodeReviewState(state) {
   return lower.includes('review');
 }
 
+export function isQaReviewCard(item) {
+  if (!item) return false;
+  return (
+    getWorkItemTypeMeta(item.type).category === 'test' &&
+    isCodeReviewState(item.state)
+  );
+}
+
+export function getDisplayStateLabel(itemOrState, type) {
+  if (itemOrState && typeof itemOrState === 'object') {
+    if (isQaReviewCard(itemOrState)) return 'QA Review';
+    return itemOrState.state || '—';
+  }
+  const state = itemOrState || '—';
+  if (
+    type &&
+    getWorkItemTypeMeta(type).category === 'test' &&
+    isCodeReviewState(state)
+  ) {
+    return 'QA Review';
+  }
+  return state;
+}
+
 export function getStateCategory(state) {
   if (!state) return 'todo';
   const s = String(state).trim();
@@ -227,6 +251,52 @@ export function isExecuteTestTask(item) {
   }
 
   return false;
+}
+
+export function extractLeadingBracketTags(title) {
+  if (!title) return [];
+  const tags = [];
+  let rest = String(title).trim();
+  while (rest.startsWith('[')) {
+    const closeIdx = rest.indexOf(']');
+    if (closeIdx === -1) break;
+    const rawTag = rest.slice(1, closeIdx).trim().toLowerCase();
+    if (rawTag) {
+      tags.push(rawTag);
+    }
+    rest = rest.slice(closeIdx + 1).trim();
+  }
+  return tags;
+}
+
+export function findMatchingExecuteTestTask(testCard, execTasks) {
+  if (!testCard || !Array.isArray(execTasks) || execTasks.length === 0) {
+    return null;
+  }
+  const cardTags = extractLeadingBracketTags(testCard.title);
+  if (cardTags.length === 0) return null;
+
+  const cardTagSet = new Set(cardTags);
+  let bestTask = null;
+  let bestScore = 0;
+
+  for (const et of execTasks) {
+    const etTags = extractLeadingBracketTags(et.title);
+    if (etTags.length === 0) continue;
+
+    let score = 0;
+    for (const t of etTags) {
+      if (cardTagSet.has(t)) {
+        score += 1;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestTask = et;
+    }
+  }
+
+  return bestTask;
 }
 
 export function isIncompleteTaskOrBug(item) {

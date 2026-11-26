@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X,
   ChevronLeft,
@@ -10,8 +10,108 @@ import {
   Trash2,
   Plus,
   Sliders,
+  Upload,
+  Sparkles,
+  FileText,
+  Loader2,
+  ShieldCheck,
 } from 'lucide-react';
 import { toDateKey } from '../utils/workItemHelpers.js';
+
+const AI_CONSENT_STORAGE = 'meowsprint_ai_privacy_consent_v1';
+
+/**
+ * Parse standard .ics (iCalendar) holiday files locally (fast, 100% accurate, multi-language)
+ */
+function parseIcsHolidays(content) {
+  if (!content) return [];
+  const results = [];
+  const unfolded = String(content).replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '');
+  const events = unfolded.split(/BEGIN:VEVENT/i).slice(1);
+  for (const ev of events) {
+    const dtMatch = ev.match(/DTSTART(?:;[^:]*)?:(\d{4})(\d{2})(\d{2})/i);
+    if (!dtMatch) continue;
+    const date = `${dtMatch[1]}-${dtMatch[2]}-${dtMatch[3]}`;
+    const sumMatch = ev.match(/SUMMARY(?:;[^:]*)?:([^\r\n]+)/i);
+    const name = sumMatch
+      ? sumMatch[1].replace(/\\,/g, ',').replace(/\\n/g, ' ').trim()
+      : 'วันหยุด';
+    results.push({ date, name });
+  }
+  return dedupeHolidays(results);
+}
+
+/**
+ * Parse standard .json holiday files locally
+ */
+function parseJsonHolidays(content) {
+  try {
+    const parsed = JSON.parse(content);
+    const results = [];
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (typeof item === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.trim())) {
+          results.push({ date: item.trim(), name: 'วันหยุด' });
+        } else if (item && typeof item === 'object' && item.date) {
+          const d = String(item.date).trim().slice(0, 10);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+            results.push({ date: d, name: String(item.name || item.title || 'วันหยุด').trim() });
+          }
+        }
+      }
+    } else if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v) {
+          results.push({ date: k, name: typeof v === 'string' ? v : 'วันหยุด' });
+        }
+      }
+    }
+    return dedupeHolidays(results);
+  } catch {
+    return [];
+  }
+}
+
+function dedupeHolidays(list) {
+  const map = new Map();
+  for (const item of list) {
+    if (!item?.date || !/^\d{4}-\d{2}-\d{2}$/.test(item.date)) continue;
+    if (!map.has(item.date)) {
+      map.set(item.date, {
+        date: item.date,
+        name: String(item.name || 'วันหยุด').trim() || 'วันหยุด',
+        selected: true,
+      });
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function extractJsonArrayFromAiReply(replyText) {
+  if (!replyText) return [];
+  const trimmed = String(replyText).trim();
+  const candidates = [];
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch?.[1]) candidates.push(fenceMatch[1].trim());
+  const bracketStart = trimmed.indexOf('[');
+  const bracketEnd = trimmed.lastIndexOf(']');
+  if (bracketStart !== -1 && bracketEnd > bracketStart) {
+    candidates.push(trimmed.slice(bracketStart, bracketEnd + 1));
+  }
+  candidates.push(trimmed);
+
+  for (const cand of candidates) {
+    try {
+      const parsed = JSON.parse(cand);
+      if (Array.isArray(parsed)) {
+        return dedupeHolidays(parsed);
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return [];
+}
 
 const MONTH_NAMES_TH = [
   'มกราคม',
@@ -35,6 +135,7 @@ export default function ConfigModal({
   onClose,
   customHolidaysMap = {},
   onToggleHolidayDate,
+  onImportHolidays,
   onResetCustomHolidays,
   defaultHoursPerDay = 6,
   onChangeDefaultHours,
@@ -42,6 +143,171 @@ export default function ConfigModal({
   const [currentMonthDate, setCurrentMonthDate] = useState(() => new Date());
   const [customHolidayTitle, setCustomHolidayTitle] = useState('');
   const [activeDateKey, setActiveDateKey] = useState(null);
+
+  // Hybrid Holiday Import state
+  const fileInputRef = useRef(null);
+  const [hasAiConsent, setHasAiConsent] = useState(() => {
+    try {
+      return localStorage.getItem(AI_CONSENT_STORAGE) === 'accepted';
+    } catch {
+      return false;
+    }
+  });
+  const [pasteText, setPasteText] = useState('');
+  const [importLoading, setImportLoading] = useState(false);
+  const [importError, setImportError] = useState('');
+  const [previewHolidays, setPreviewHolidays] = useState([]);
+
+  useEffect(() => {
+    const syncConsent = () => {
+      try {
+        setHasAiConsent(localStorage.getItem(AI_CONSENT_STORAGE) === 'accepted');
+      } catch {
+        setHasAiConsent(false);
+      }
+    };
+    if (isOpen) syncConsent();
+    window.addEventListener('storage', syncConsent);
+    return () => window.removeEventListener('storage', syncConsent);
+  }, [isOpen]);
+
+  const runAiHolidayExtraction = async (rawText, attachment = null) => {
+    const cleanText = String(rawText || '').trim();
+    if (!cleanText && !attachment) {
+      setImportError('กรุณาอัปโหลดไฟล์หรือวางข้อความรายการวันหยุดก่อนครับ');
+      return;
+    }
+    setImportLoading(true);
+    setImportError('');
+    try {
+      const currentYear = new Date().getFullYear();
+      const systemInstruction = `You are a holiday date extractor. Extract all public/company holidays from the user's text, image, or PDF document (in ANY language: Thai, English, Japanese, Chinese, etc.).
+Rules:
+1. Convert Buddhist Era years (พ.ศ., e.g. 2569) to Gregorian (ค.ศ., subtract 543 -> 2026). If no year is specified, assume ${currentYear}.
+2. Return ONLY a valid JSON array of objects with exact keys "date" (YYYY-MM-DD) and "name" (short holiday name in its original language).
+3. Do NOT include any explanation, markdown, or extra text — ONLY the JSON array.
+Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"date":"2026-04-14","name":"วันสงกรานต์"}]`;
+
+      const res = await fetch('/api/ai-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'default',
+          systemInstruction,
+          messages: [],
+          userPrompt:
+            cleanText.slice(0, 12000) ||
+            `กรุณาอ่านไฟล์ "${attachment?.name || 'document'}" นี้แล้วแกะรายการวันหยุดทั้งหมดออกมาเป็น JSON array`,
+          ...(attachment ? { attachment } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'ไม่สามารถเรียกใช้งาน AI ได้ กรุณาตรวจสอบการตั้งค่า AI ใน .env');
+      }
+      const extracted = extractJsonArrayFromAiReply(data?.reply || '');
+      if (extracted.length === 0) {
+        setImportError('AI ไม่พบวันที่วันหยุดในไฟล์/ข้อความนี้ ลองตรวจสอบไฟล์แล้วลองใหม่อีกครั้งครับ');
+      } else {
+        setPreviewHolidays(extracted);
+      }
+    } catch (err) {
+      setImportError(err.message || 'เกิดข้อผิดพลาดในการให้ AI แกะวันหยุด');
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
+  const readFileAsBase64 = (file) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        const commaIdx = result.indexOf(',');
+        resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+      };
+      reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์ได้'));
+      reader.readAsDataURL(file);
+    });
+
+  const handleHolidayFileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportError('');
+    try {
+      const lowerName = file.name.toLowerCase();
+      if (lowerName.endsWith('.ics')) {
+        const text = await file.text();
+        const parsed = parseIcsHolidays(text);
+        if (parsed.length === 0) {
+          setImportError('ไม่พบรายการวันหยุดในไฟล์ .ics นี้');
+        } else {
+          setPreviewHolidays(parsed);
+        }
+        return;
+      }
+      if (lowerName.endsWith('.json')) {
+        const text = await file.text();
+        const parsed = parseJsonHolidays(text);
+        if (parsed.length === 0) {
+          setImportError('ไม่พบรายการวันหยุดในไฟล์ .json นี้ (รองรับรูปแบบ YYYY-MM-DD)');
+        } else {
+          setPreviewHolidays(parsed);
+        }
+        return;
+      }
+
+      const isImage =
+        file.type.startsWith('image/') ||
+        /\.(png|jpe?g|webp|gif)$/i.test(lowerName);
+      const isPdf =
+        file.type === 'application/pdf' || lowerName.endsWith('.pdf');
+
+      if (isImage || isPdf) {
+        if (!hasAiConsent) {
+          setImportError('ไฟล์รูปภาพ / PDF ต้องเปิดใช้งาน AI ก่อน (กดยืนยันใน AI Chat) ครับ');
+          return;
+        }
+        if (file.size > 8 * 1024 * 1024) {
+          setImportError('ไฟล์มีขนาดใหญ่เกิน 8 MB กรุณาย่อขนาดไฟล์ก่อนอัปโหลดครับ');
+          return;
+        }
+        const base64 = await readFileAsBase64(file);
+        const mimeType =
+          file.type || (isPdf ? 'application/pdf' : 'image/png');
+        await runAiHolidayExtraction('', {
+          mimeType,
+          base64,
+          name: file.name,
+        });
+        return;
+      }
+
+      // For .txt / .csv / .md -> use AI if consented
+      if (hasAiConsent) {
+        const text = await file.text();
+        await runAiHolidayExtraction(text);
+      } else {
+        setImportError('ไฟล์ .txt / .csv ต้องเปิดใช้งาน AI ก่อน (กดยืนยันใน AI Chat) หรือใช้ไฟล์ .ics / .json แทนครับ');
+      }
+    } catch (err) {
+      setImportError(err.message || 'ไม่สามารถอ่านไฟล์ได้');
+    }
+  };
+
+  const handleConfirmImport = () => {
+    const selected = previewHolidays.filter((h) => h.selected);
+    if (selected.length === 0) return;
+    if (onImportHolidays) {
+      onImportHolidays(selected);
+    } else if (onToggleHolidayDate) {
+      selected.forEach((h) => onToggleHolidayDate(h.date, h.name || true));
+    }
+    setPreviewHolidays([]);
+    setPasteText('');
+    setImportError('');
+  };
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -345,6 +611,174 @@ export default function ConfigModal({
                 </span>
               </div>
             </div>
+          </div>
+
+          {/* Hybrid Holiday Import Section */}
+          <div className="p-4 sm:p-5 rounded-md bg-canvas border border-hairline space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-body-sm-strong text-ink flex items-center gap-1.5">
+                  <Upload className="w-4 h-4 text-link" />
+                  <span>นำเข้าวันหยุดจากไฟล์ (Import Holidays)</span>
+                </h3>
+                <p className="text-caption text-mute mt-0.5">
+                  {hasAiConsent
+                    ? 'รองรับไฟล์ปฏิทิน (.ics, .json) และรูปภาพ / PDF / ข้อความทุกภาษา (.png, .jpg, .pdf, .csv, .txt) ด้วย AI'
+                    : 'รองรับไฟล์ปฏิทินมาตรฐาน (.ics จาก Google Calendar / Outlook, .json)'}
+                </p>
+              </div>
+              <div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept={
+                    hasAiConsent
+                      ? '.ics,.json,.csv,.txt,.md,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf'
+                      : '.ics,.json'
+                  }
+                  onChange={handleHolidayFileUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={importLoading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="h-8 px-3 rounded-sm bg-canvas-soft hover:bg-canvas-soft-2 border border-hairline text-caption-mono text-ink inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  {importLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {hasAiConsent
+                      ? 'อัปโหลดไฟล์ / รูปภาพ / PDF'
+                      : 'อัปโหลดไฟล์ (.ics / .json)'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Collapsible JSON Format Example */}
+            <details className="text-caption text-mute">
+              <summary className="cursor-pointer select-none hover:text-ink font-mono text-[11px] inline-flex items-center gap-1">
+                <span>ดูตัวอย่างรูปแบบไฟล์ .json ที่รองรับ</span>
+              </summary>
+              <pre className="mt-2 p-2.5 rounded-sm bg-canvas-soft border border-hairline font-mono text-[11px] text-ink overflow-x-auto leading-relaxed">
+{`[
+  { "date": "2026-04-13", "name": "วันสงกรานต์" },
+  { "date": "2026-05-01", "name": "วันแรงงาน" }
+]`}
+              </pre>
+              <div className="mt-1 text-[11px] text-mute font-mono">
+                * หรือแบบย่อ: ["2026-04-13", "2026-05-01"] หรือ {'{ "2026-04-13": "วันสงกรานต์" }'}
+              </div>
+            </details>
+
+            {/* AI Text Paste Extractor — ONLY shown when user has confirmed Privacy Consent in AI Chat */}
+            {hasAiConsent ? (
+              <div className="space-y-2 pt-2 border-t border-hairline">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-caption-mono text-violet-deep font-medium inline-flex items-center gap-1">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    หรือวางข้อความประกาศวันหยุดทุกภาษา
+                  </span>
+                </div>
+                <textarea
+                  value={pasteText}
+                  onChange={(e) => setPasteText(e.target.value)}
+                  rows={2}
+                  placeholder="เช่น 13-15 เม.ย. 2569 วันสงกรานต์, 1 พ.ค. วันแรงงาน หรือก๊อปประกาศวันหยุดภาษาใดก็ได้มาวาง..."
+                  className="w-full p-2.5 rounded-sm bg-canvas-soft border border-hairline text-caption text-ink placeholder:text-mute focus:outline-none focus:border-ink resize-y"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={importLoading || !pasteText.trim()}
+                    onClick={() => runAiHolidayExtraction(pasteText)}
+                    className="h-8 px-3 rounded-sm bg-violet text-white hover:bg-violet/90 text-caption-mono inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  >
+                    {importLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    <span>{importLoading ? 'AI กำลังแกะวันหยุด...' : 'ให้ AI แกะวันหยุด'}</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="p-2.5 rounded-sm bg-canvas-soft border border-hairline text-caption text-mute flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-mute shrink-0" />
+                <span>
+                  หากต้องการให้ AI ช่วยอ่านไฟล์ข้อความหรือประกาศวันหยุดทุกภาษา กรุณากดยืนยันการใช้งานใน <strong className="text-ink">AI Chat</strong> ก่อนครับ
+                </span>
+              </div>
+            )}
+
+            {importError && (
+              <div className="p-2.5 rounded-sm bg-error-soft/50 border border-error/30 text-caption text-error-deep">
+                {importError}
+              </div>
+            )}
+
+            {/* Preview extracted holidays before saving */}
+            {previewHolidays.length > 0 && (
+              <div className="p-3 rounded-sm bg-canvas-soft border border-link/30 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-caption-mono font-semibold text-ink flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-link" />
+                    พบวันหยุด {previewHolidays.length} วัน (เลือก {previewHolidays.filter((h) => h.selected).length} วัน)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewHolidays([])}
+                      className="h-7 px-2.5 rounded-xs bg-canvas border border-hairline text-caption-mono text-mute hover:text-ink"
+                    >
+                      ยกเลิก
+                    </button>
+                    <button
+                      type="button"
+                      disabled={previewHolidays.filter((h) => h.selected).length === 0}
+                      onClick={handleConfirmImport}
+                      className="h-7 px-3 rounded-xs bg-primary text-on-primary hover:bg-ink/90 text-caption-mono font-medium inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>เพิ่มวันหยุดที่เลือก ({previewHolidays.filter((h) => h.selected).length})</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                  {previewHolidays.map((h, idx) => (
+                    <label
+                      key={h.date}
+                      className={`p-2 rounded-xs border flex items-center gap-2 cursor-pointer text-caption-mono transition-colors ${
+                        h.selected
+                          ? 'bg-canvas border-link/40 text-ink'
+                          : 'bg-canvas-soft/50 border-hairline text-mute opacity-60'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={h.selected}
+                        onChange={() =>
+                          setPreviewHolidays((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, selected: !item.selected } : item
+                            )
+                          )
+                        }
+                        className="rounded border-hairline accent-primary"
+                      />
+                      <span className="font-semibold shrink-0">{h.date}</span>
+                      <span className="truncate text-[11px] text-body">{h.name}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* List of Defined Custom Holidays */}

@@ -24,6 +24,7 @@ import {
   BarChart3,
   User,
   FileWarning,
+  Eye,
   X,
 } from 'lucide-react';
 import TeamScheduleView, {
@@ -56,6 +57,9 @@ import {
   getDetailedStateCategory,
   getStateBadgeStyle,
   isExecuteTestTask,
+  findMatchingExecuteTestTask,
+  isQaReviewCard,
+  getDisplayStateLabel,
   isIncompleteTaskOrBug,
   getIncompleteReasons,
   formatDateShort,
@@ -69,6 +73,16 @@ import SeasonalEffect from './components/SeasonalEffect.jsx';
  * SVG Donut Chart component following the MeowSprint Design System
  */
 function DonutChart({ segments = [], size = 168, strokeWidth = 22, centerLabel, centerSubLabel }) {
+  const [animated, setAnimated] = useState(false);
+
+  useEffect(() => {
+    setAnimated(false);
+    const rafId = requestAnimationFrame(() => {
+      setAnimated(true);
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [segments]);
+
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const total = segments.reduce((sum, s) => sum + (s.value || 0), 0);
@@ -90,9 +104,10 @@ function DonutChart({ segments = [], size = 168, strokeWidth = 22, centerLabel, 
           segments.map((seg, idx) => {
             if (!seg.value || seg.value <= 0) return null;
             const fraction = seg.value / total;
-            const dashLength = fraction * circumference;
-            const dashOffset = -cumulativeOffset;
-            cumulativeOffset += dashLength;
+            const targetDashLength = fraction * circumference;
+            const dashLength = animated ? targetDashLength : 0;
+            const dashOffset = animated ? -cumulativeOffset : 0;
+            cumulativeOffset += targetDashLength;
             return (
               <circle
                 key={seg.key || idx}
@@ -102,17 +117,19 @@ function DonutChart({ segments = [], size = 168, strokeWidth = 22, centerLabel, 
                 fill="transparent"
                 stroke={seg.color}
                 strokeWidth={strokeWidth}
-                strokeDasharray={`${dashLength} ${circumference - dashLength}`}
+                strokeDasharray={`${dashLength} ${Math.max(0, circumference - dashLength)}`}
                 strokeDashoffset={dashOffset}
                 strokeLinecap="butt"
-                className="transition-all duration-500"
+                style={{
+                  transition: 'stroke-dasharray 700ms cubic-bezier(0.22, 1, 0.36, 1), stroke-dashoffset 700ms cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
               />
             );
           })}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-3 pointer-events-none">
         <span className="text-display-sm text-ink font-mono leading-none">
-          {centerLabel}
+          {typeof centerLabel === 'number' ? <AnimatedCounter value={centerLabel} /> : centerLabel}
         </span>
         {centerSubLabel && (
           <span className="text-caption-mono uppercase text-mute mt-1">
@@ -211,9 +228,26 @@ export default function App() {
     setCustomHolidaysMap((prev) => {
       const next = { ...prev };
       if (isNowHoliday) {
-        next[isoDate] = true;
+        next[isoDate] = typeof isNowHoliday === 'string' ? isNowHoliday : true;
       } else {
         delete next[isoDate];
+      }
+      try {
+        localStorage.setItem('meowsprint_custom_holidays', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const handleImportHolidays = useCallback((entries) => {
+    if (!Array.isArray(entries) || entries.length === 0) return;
+    setCustomHolidaysMap((prev) => {
+      const next = { ...prev };
+      for (const entry of entries) {
+        if (!entry?.date || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date)) continue;
+        next[entry.date] = entry.name ? String(entry.name).trim() : true;
       }
       try {
         localStorage.setItem('meowsprint_custom_holidays', JSON.stringify(next));
@@ -242,6 +276,7 @@ export default function App() {
   const [stateFilter, setStateFilter] = useState('ALL');
   const [assigneeFilter, setAssigneeFilter] = useState('ALL');
   const [incompleteOnlyFilter, setIncompleteOnlyFilter] = useState(false);
+  const [qaReviewOnlyFilter, setQaReviewOnlyFilter] = useState(false);
   const [expandedPbis, setExpandedPbis] = useState(() => new Set());
   const [expandedExecuteTests, setExpandedExecuteTests] = useState(() => new Set());
   const [copiedReport, setCopiedReport] = useState(false);
@@ -250,6 +285,7 @@ export default function App() {
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [selectedCardDetail, setSelectedCardDetail] = useState(null);
   const [allWorkspaceItems, setAllWorkspaceItems] = useState([]);
+  const [workspacePullRequests, setWorkspacePullRequests] = useState([]);
 
   const handleSelectCard = useCallback((cardOrId) => {
     if (!cardOrId) {
@@ -711,6 +747,66 @@ export default function App() {
     fetchSprintItems();
   }, [fetchSprintItems]);
 
+  // Background fetch active Pull Requests so AI Chatbot knows which cards have PRs and what each PR is about
+  useEffect(() => {
+    if (!session || session.mode === 'csv' || !config.project) {
+      setWorkspacePullRequests([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const params = new URLSearchParams({ status: 'active' });
+        if (selectedTeams.length > 0) {
+          params.set('teams', selectedTeams.join(','));
+        }
+        const data = await apiFetch(`/api/pull-requests?${params.toString()}`);
+        if (!cancelled && Array.isArray(data?.pullRequests)) {
+          setWorkspacePullRequests(data.pullRequests);
+        }
+      } catch {
+        // non-blocking background fetch for AI context
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [session, config.project, selectedTeams]);
+
+  // Auto-refresh when returning to the browser tab after being idle or when a load error occurred
+  const lastHiddenAtRef = useRef(null);
+  useEffect(() => {
+    const STALE_TAB_MS = 3 * 60 * 1000; // 3 minutes
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        lastHiddenAtRef.current = Date.now();
+        return;
+      }
+      if (document.visibilityState === 'visible') {
+        const hiddenMs = lastHiddenAtRef.current
+          ? Date.now() - lastHiddenAtRef.current
+          : 0;
+        lastHiddenAtRef.current = null;
+
+        if (!session || session.mode === 'csv') return;
+
+        // If initial bootstrap failed (no teams/iterations) or error is showing after long idle, reload cleanly
+        if (error && (teams.length === 0 || iterations.length === 0)) {
+          window.location.reload();
+          return;
+        }
+        if (error || hiddenMs >= STALE_TAB_MS) {
+          fetchSprintItems();
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [session, error, teams.length, iterations.length, fetchSprintItems]);
+
   // Background fetch all workspace items across all sprints for AI assistant context
   const fetchAllWorkspaceItems = useCallback(async () => {
     if (!session || selectedTeams.length === 0) return;
@@ -1131,7 +1227,12 @@ export default function App() {
         if (cPid && subTestsByExecId.has(cPid)) {
           subTestsByExecId.get(cPid).push(c);
         } else if (isTestCard && primaryExecTask) {
-          subTestsByExecId.get(Number(primaryExecTask.id)).push(c);
+          const matchedExec =
+            execTasks.length > 1
+              ? findMatchingExecuteTestTask(c, execTasks)
+              : null;
+          const targetExec = matchedExec || primaryExecTask;
+          subTestsByExecId.get(Number(targetExec.id)).push(c);
         } else {
           topLevel.push(c);
         }
@@ -1183,7 +1284,14 @@ export default function App() {
       if (a.parent.isExternal !== b.parent.isExternal) {
         return a.parent.isExternal ? 1 : -1;
       }
-      return b.children.length - a.children.length;
+      const pa = a.parent.backlogPriority;
+      const pb = b.parent.backlogPriority;
+      if (pa != null && pb != null && Number(pa) !== Number(pb)) {
+        return Number(pa) - Number(pb);
+      }
+      if (pa != null && pb == null) return -1;
+      if (pa == null && pb != null) return 1;
+      return Number(a.parent.id) - Number(b.parent.id);
     });
 
     const structuredStandalone = nestExecuteTestCards(standaloneItems);
@@ -1191,10 +1299,16 @@ export default function App() {
     return { groups, standaloneItems, structuredStandalone };
   }, [sprintData.items, sprintData.externalParents]);
 
+  const qaReviewCount = useMemo(
+    () => (sprintData.items || []).filter((item) => isQaReviewCard(item)).length,
+    [sprintData.items]
+  );
+
   // Filtered items for Table & Search
   const filteredItems = useMemo(() => {
     return (sprintData.items || []).filter((item) => {
       if (incompleteOnlyFilter && !isIncompleteTaskOrBug(item)) return false;
+      if (qaReviewOnlyFilter && !isQaReviewCard(item)) return false;
       if (typeFilter !== 'ALL' && item.type !== typeFilter) return false;
       if (stateFilter !== 'ALL' && item.state !== stateFilter) return false;
       if (assigneeFilter !== 'ALL') {
@@ -1219,6 +1333,7 @@ export default function App() {
   }, [
     sprintData.items,
     incompleteOnlyFilter,
+    qaReviewOnlyFilter,
     typeFilter,
     stateFilter,
     assigneeFilter,
@@ -1992,7 +2107,7 @@ export default function App() {
                           WORK ITEM COMPLETION
                         </span>
                         <span className="px-2 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-body shrink-0">
-                          {analytics.total} CARDS
+                          <AnimatedCounter value={analytics.total} /> CARDS
                         </span>
                       </div>
                       <div className="flex flex-wrap items-baseline gap-2">
@@ -2000,7 +2115,8 @@ export default function App() {
                           <AnimatedCounter value={analytics.completionRate} suffix="%" />
                         </span>
                         <span className="text-body-sm text-body">
-                          ({analytics.doneCount}/{analytics.total} done)
+                          (<AnimatedCounter value={analytics.doneCount} />/
+                          <AnimatedCounter value={analytics.total} /> done)
                         </span>
                       </div>
                       {compareIterationObj && (
@@ -2015,31 +2131,31 @@ export default function App() {
                     </div>
 
                     <div className="my-5">
-                      <div className="w-full h-2.5 bg-canvas-soft-2 rounded-full overflow-hidden flex">
+                      <div className="w-full h-2.5 bg-canvas-soft-2 rounded-full overflow-hidden">
                         {analytics.total > 0 && (
-                          <>
+                          <div className="w-full h-full flex animate-bar-x">
                             <div
                               style={{
                                 width: `${(analytics.doneCount / analytics.total) * 100}%`,
                               }}
-                              className="bg-success h-full transition-all duration-500"
+                              className="bg-success h-full transition-all duration-700"
                               title={`Done: ${analytics.doneCount}`}
                             />
                             <div
                               style={{
                                 width: `${(analytics.reviewCount / analytics.total) * 100}%`,
                               }}
-                              className="bg-warning h-full transition-all duration-500"
+                              className="bg-warning h-full transition-all duration-700"
                               title={`Code Review: ${analytics.reviewCount}`}
                             />
                             <div
                               style={{
                                 width: `${(analytics.inProgressOnlyCount / analytics.total) * 100}%`,
                               }}
-                              className="bg-link h-full transition-all duration-500"
+                              className="bg-link h-full transition-all duration-700"
                               title={`In Progress: ${analytics.inProgressOnlyCount}`}
                             />
-                          </>
+                          </div>
                         )}
                       </div>
 
@@ -2088,7 +2204,7 @@ export default function App() {
                           EFFORT & SCHEDULE
                         </span>
                         <span className="px-2 py-0.5 rounded-full bg-white/10 text-cyan text-caption-mono shrink-0">
-                          {analytics.effortCompletionRate}% DELIVERED
+                          <AnimatedCounter value={analytics.effortCompletionRate} suffix="%" /> DELIVERED
                         </span>
                       </div>
                       <div className="flex flex-wrap items-baseline gap-2">
@@ -2116,7 +2232,7 @@ export default function App() {
                           style={{
                             width: `${Math.min(100, analytics.effortCompletionRate)}%`,
                           }}
-                          className="h-full bg-cyan transition-all duration-500"
+                          className="h-full bg-cyan transition-all duration-700 animate-bar-x"
                         />
                       </div>
 
@@ -2124,19 +2240,19 @@ export default function App() {
                         <div>
                           <div className="text-caption-mono text-mute">DONE</div>
                           <div className="text-body-md-strong text-on-primary mt-0.5 font-mono">
-                            {formatNumber(analytics.donePlannedEffort)}h
+                            <AnimatedCounter value={analytics.donePlannedEffort} suffix="h" />
                           </div>
                         </div>
                         <div>
                           <div className="text-caption-mono text-mute">ACTUAL</div>
                           <div className="text-body-md-strong text-cyan mt-0.5 font-mono">
-                            {formatNumber(analytics.actualEffort)}h
+                            <AnimatedCounter value={analytics.actualEffort} suffix="h" />
                           </div>
                         </div>
                         <div>
                           <div className="text-caption-mono text-mute">REMAIN</div>
                           <div className="text-body-md-strong text-warning mt-0.5 font-mono">
-                            {formatNumber(analytics.remainingWork)}h
+                            <AnimatedCounter value={analytics.remainingWork} suffix="h" />
                           </div>
                         </div>
                       </div>
@@ -2339,7 +2455,10 @@ export default function App() {
                                 </span>
                               </div>
                               <div className="font-mono text-caption text-body shrink-0">
-                                <strong className="text-ink">{seg.value}</strong> ใบ ({pct}%)
+                                <strong className="text-ink">
+                                  <AnimatedCounter value={seg.value} />
+                                </strong>{' '}
+                                ใบ (<AnimatedCounter value={pct} suffix="%" />)
                               </div>
                             </div>
                           );
@@ -2361,7 +2480,7 @@ export default function App() {
                         </h2>
                       </div>
                       <span className="px-2.5 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-body">
-                        {analytics.total} ITEMS
+                        <AnimatedCounter value={analytics.total} /> ITEMS
                       </span>
                     </div>
 
@@ -2394,7 +2513,11 @@ export default function App() {
                                 </span>
                               </div>
                               <div className="font-mono text-caption text-body shrink-0">
-                                <strong className="text-ink">{seg.value}</strong> ใบ ({pct}% · เสร็จ {seg.done})
+                                <strong className="text-ink">
+                                  <AnimatedCounter value={seg.value} />
+                                </strong>{' '}
+                                ใบ (<AnimatedCounter value={pct} suffix="%" /> · เสร็จ{' '}
+                                <AnimatedCounter value={seg.done} />)
                               </div>
                             </div>
                           );
@@ -2449,15 +2572,15 @@ export default function App() {
                               </span>
                               <div className="font-mono text-caption text-body">
                                 <span className="text-ink font-medium">
-                                  {count}
+                                  <AnimatedCounter value={count} />
                                 </span>{' '}
-                                cards ({pct}%)
+                                cards (<AnimatedCounter value={pct} suffix="%" />)
                               </div>
                             </div>
                             <div className="w-full h-1.5 bg-canvas-soft-2 rounded-full overflow-hidden">
                               <div
                                 style={{ width: `${pct}%` }}
-                                className={`h-full transition-all ${
+                                className={`h-full transition-all duration-700 animate-bar-x ${
                                   detailCat === 'done'
                                     ? 'bg-success'
                                     : detailCat === 'review'
@@ -2526,17 +2649,18 @@ export default function App() {
                                 </td>
                                 <td className="py-3 px-2.5 sm:px-3 text-right font-mono whitespace-nowrap">
                                   <span className="text-ink font-medium">
-                                    {row.done}/{row.total}
+                                    <AnimatedCounter value={row.done} />/
+                                    <AnimatedCounter value={row.total} />
                                   </span>{' '}
                                   <span className="text-mute text-caption">
-                                    ({pct}%)
+                                    (<AnimatedCounter value={pct} suffix="%" />)
                                   </span>
                                 </td>
                                 <td className="py-3 px-2.5 sm:px-3 text-right font-mono text-body">
-                                  {formatNumber(row.plannedEffort)}
+                                  <AnimatedCounter value={row.plannedEffort} />
                                 </td>
                                 <td className="py-3 px-2.5 sm:px-3 text-right font-mono text-ink font-medium">
-                                  {formatNumber(row.actualEffort)}
+                                  <AnimatedCounter value={row.actualEffort} />
                                 </td>
                               </tr>
                             );
@@ -2609,7 +2733,24 @@ export default function App() {
                       แสดงโครงสร้าง PBI → Task / Bug และจัดกลุ่มการ์ด Test ไว้ภายใต้ Task ExecuteTest โดยอัตโนมัติ
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {qaReviewCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setQaReviewOnlyFilter((v) => !v)}
+                        className={`h-8 px-3 rounded-pill-sm border text-caption-mono inline-flex items-center gap-1.5 transition-colors ${
+                          qaReviewOnlyFilter
+                            ? 'bg-violet text-white border-violet font-medium'
+                            : 'bg-violet-soft/60 hover:bg-violet-soft text-violet-deep border-violet/30'
+                        }`}
+                        title="กรองเฉพาะการ์ด Test ที่อยู่สถานะรอ QA ตรวจ"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>
+                          รอ QA ตรวจ · <AnimatedCounter value={qaReviewCount} />
+                        </span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="switch"
@@ -2638,9 +2779,31 @@ export default function App() {
                 </div>
 
                 <div className="space-y-3">
-                  {hierarchyGroups.groups.map((group) => {
+                  {hierarchyGroups.groups
+                    .filter((group) => {
+                      if (!qaReviewOnlyFilter) return true;
+                      return (
+                        isQaReviewCard(group.parent) ||
+                        group.children.some((c) => isQaReviewCard(c))
+                      );
+                    })
+                    .map((group) => {
                     const numParentId = Number(group.parent.id);
-                    const isExpanded = expandedPbis.has(numParentId);
+                    const isExpanded =
+                      qaReviewOnlyFilter || expandedPbis.has(numParentId);
+                    const visibleStructuredChildren = qaReviewOnlyFilter
+                      ? group.structuredChildren
+                          .map((child) => {
+                            const matchingSubTests = (child.subTestCards || []).filter((tc) =>
+                              isQaReviewCard(tc)
+                            );
+                            if (isQaReviewCard(child) || matchingSubTests.length > 0) {
+                              return { ...child, subTestCards: matchingSubTests };
+                            }
+                            return null;
+                          })
+                          .filter(Boolean)
+                      : group.structuredChildren;
                     return (
                       <div
                         key={numParentId}
@@ -2658,17 +2821,33 @@ export default function App() {
                             )}
                             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
                               <WorkItemTypeBadge type={group.parent.type} showFull />
-                              <span className="font-mono text-caption text-ink font-medium shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSelectCard(group.parent);
+                                }}
+                                className="font-mono text-caption text-ink hover:text-link hover:underline font-medium shrink-0 text-left"
+                                title="เปิดรายละเอียดการ์ด"
+                              >
                                 #{group.parent.id}
-                              </span>
+                              </button>
                               {group.parent.isExternal && (
                                 <span className="px-2 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-mute shrink-0">
                                   EXTERNAL PBI
                                 </span>
                               )}
-                              <span className="text-body-sm-strong sm:text-body-md-strong text-ink">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSelectCard(group.parent);
+                                }}
+                                className="text-body-sm-strong sm:text-body-md-strong text-ink hover:text-link hover:underline text-left"
+                                title="เปิดรายละเอียดการ์ด"
+                              >
                                 {group.parent.title}
-                              </span>
+                              </button>
                             </div>
                           </div>
 
@@ -2709,26 +2888,34 @@ export default function App() {
 
                         {isExpanded && (
                           <div className="border-t border-hairline divide-y divide-hairline bg-canvas-soft/40">
-                            {group.structuredChildren.length === 0 ? (
+                            {visibleStructuredChildren.length === 0 ? (
                               <div className="px-4 sm:px-10 py-3 text-body-sm text-mute">
                                 ไม่มี Child Card ย่อยภายใต้การ์ดใบนี้ใน Sprint ที่เลือก
                               </div>
                             ) : (
-                              group.structuredChildren.map((child) => {
+                              visibleStructuredChildren.map((child) => {
                                 const hasSubTests =
                                   child.subTestCards && child.subTestCards.length > 0;
+                                const qaReviewSubCount = hasSubTests
+                                  ? child.subTestCards.filter((tc) => isQaReviewCard(tc)).length
+                                  : 0;
                                 const isExecExpanded =
+                                  qaReviewOnlyFilter ||
                                   !expandedExecuteTests.has(Number(child.id)); // default expanded
                                 return (
                                   <React.Fragment key={child.id}>
-                                    <div className="px-3.5 sm:px-6 py-3 pl-4 sm:pl-11 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 hover:bg-canvas transition-colors text-body-sm">
+                                    <div
+                                      onClick={() => handleSelectCard(child)}
+                                      className="px-3.5 sm:px-6 py-3 pl-4 sm:pl-11 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 hover:bg-canvas cursor-pointer transition-colors text-body-sm"
+                                    >
                                       <div className="flex items-start sm:items-center gap-2 min-w-0">
                                         {hasSubTests && (
                                           <button
                                             type="button"
-                                            onClick={() =>
-                                              toggleExpandExecuteTest(child.id)
-                                            }
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              toggleExpandExecuteTest(child.id);
+                                            }}
                                             className="p-0.5 rounded-xs hover:bg-canvas-soft-2 text-body"
                                             title="ซ่อน/แสดง Test Card ย่อยภายใต้ ExecuteTest"
                                           >
@@ -2746,17 +2933,17 @@ export default function App() {
                                         <span className="font-mono text-caption text-mute shrink-0">
                                           #{child.id}
                                         </span>
-                                        <a
-                                          href={child.webUrl}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate font-medium"
-                                        >
+                                        <span className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate font-medium">
                                           {child.title}
-                                        </a>
+                                        </span>
                                         {hasSubTests && (
                                           <span className="px-2 py-0.5 rounded-full bg-violet-soft text-violet-deep border border-violet/30 text-[10px] font-mono shrink-0">
                                             +{child.subTestCards.length} Test Cards
+                                            {qaReviewSubCount > 0 && (
+                                              <span className="ml-1 text-warning-deep font-semibold">
+                                                · {qaReviewSubCount} รอ QA
+                                              </span>
+                                            )}
                                           </span>
                                         )}
                                       </div>
@@ -2773,8 +2960,20 @@ export default function App() {
                                             child.state
                                           )}`}
                                         >
-                                          {child.state}
+                                          {getDisplayStateLabel(child)}
                                         </span>
+                                        {child.webUrl && (
+                                          <a
+                                            href={child.webUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            onClick={(e) => e.stopPropagation()}
+                                            className="text-mute hover:text-link p-1"
+                                            title="เปิดใน Azure DevOps"
+                                          >
+                                            <ExternalLink className="w-3.5 h-3.5" />
+                                          </a>
+                                        )}
                                       </div>
                                     </div>
 
@@ -2784,7 +2983,8 @@ export default function App() {
                                       child.subTestCards.map((testCard) => (
                                         <div
                                           key={testCard.id}
-                                          className="px-3.5 sm:px-6 py-2.5 pl-8 sm:pl-20 bg-violet-soft/15 border-l-2 border-l-violet flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 hover:bg-canvas transition-colors text-body-sm"
+                                          onClick={() => handleSelectCard(testCard)}
+                                          className="px-3.5 sm:px-6 py-2.5 pl-8 sm:pl-20 bg-violet-soft/15 border-l-2 border-l-violet flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 hover:bg-canvas cursor-pointer transition-colors text-body-sm"
                                         >
                                           <div className="flex items-start sm:items-center gap-2 min-w-0">
                                             <span className="text-violet font-mono text-caption shrink-0">
@@ -2797,14 +2997,9 @@ export default function App() {
                                             <span className="font-mono text-caption text-mute shrink-0">
                                               #{testCard.id}
                                             </span>
-                                            <a
-                                              href={testCard.webUrl}
-                                              target="_blank"
-                                              rel="noreferrer"
-                                              className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate"
-                                            >
+                                            <span className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate">
                                               {testCard.title}
-                                            </a>
+                                            </span>
                                           </div>
                                           <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 pl-6 sm:pl-0">
                                             <span className="text-caption text-body">
@@ -2820,8 +3015,20 @@ export default function App() {
                                                 testCard.state
                                               )}`}
                                             >
-                                              {testCard.state}
+                                              {getDisplayStateLabel(testCard)}
                                             </span>
+                                            {testCard.webUrl && (
+                                              <a
+                                                href={testCard.webUrl}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                onClick={(e) => e.stopPropagation()}
+                                                className="text-mute hover:text-link p-1"
+                                                title="เปิดใน Azure DevOps"
+                                              >
+                                                <ExternalLink className="w-3.5 h-3.5" />
+                                              </a>
+                                            )}
                                           </div>
                                         </div>
                                       ))}
@@ -2850,28 +3057,46 @@ export default function App() {
                       </div>
                     </div>
                     <div className="divide-y divide-hairline">
-                      {hierarchyGroups.structuredStandalone.map((item) => {
+                      {hierarchyGroups.structuredStandalone
+                        .map((item) => {
+                          if (!qaReviewOnlyFilter) return item;
+                          const matchingSubTests = (item.subTestCards || []).filter((tc) =>
+                            isQaReviewCard(tc)
+                          );
+                          if (isQaReviewCard(item) || matchingSubTests.length > 0) {
+                            return { ...item, subTestCards: matchingSubTests };
+                          }
+                          return null;
+                        })
+                        .filter(Boolean)
+                        .map((item) => {
                         const hasSubTests =
                           item.subTestCards && item.subTestCards.length > 0;
+                        const qaReviewSubCount = hasSubTests
+                          ? item.subTestCards.filter((tc) => isQaReviewCard(tc)).length
+                          : 0;
                         return (
                           <React.Fragment key={item.id}>
-                            <div className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-canvas-soft/50 text-body-sm">
+                            <div
+                              onClick={() => handleSelectCard(item)}
+                              className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-canvas-soft/50 cursor-pointer text-body-sm"
+                            >
                               <div className="flex items-start sm:items-center gap-2 min-w-0">
                                 <WorkItemTypeBadge type={item.type} showFull />
                                 <span className="font-mono text-caption text-mute shrink-0">
                                   #{item.id}
                                 </span>
-                                <a
-                                  href={item.webUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate font-medium"
-                                >
+                                <span className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate font-medium">
                                   {item.title}
-                                </a>
+                                </span>
                                 {hasSubTests && (
                                   <span className="px-2 py-0.5 rounded-full bg-violet-soft text-violet-deep border border-violet/30 text-[10px] font-mono shrink-0">
                                     +{item.subTestCards.length} Test Cards
+                                    {qaReviewSubCount > 0 && (
+                                      <span className="ml-1 text-warning-deep font-semibold">
+                                        · {qaReviewSubCount} รอ QA
+                                      </span>
+                                    )}
                                   </span>
                                 )}
                               </div>
@@ -2888,15 +3113,28 @@ export default function App() {
                                     item.state
                                   )}`}
                                 >
-                                  {item.state}
+                                  {getDisplayStateLabel(item)}
                                 </span>
+                                {item.webUrl && (
+                                  <a
+                                    href={item.webUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="text-mute hover:text-link p-1"
+                                    title="เปิดใน Azure DevOps"
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
                               </div>
                             </div>
                             {hasSubTests &&
                               item.subTestCards.map((testCard) => (
                                 <div
                                   key={testCard.id}
-                                  className="px-4 sm:px-5 py-2.5 pl-8 sm:pl-14 bg-violet-soft/15 border-l-2 border-l-violet flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-canvas text-body-sm"
+                                  onClick={() => handleSelectCard(testCard)}
+                                  className="px-4 sm:px-5 py-2.5 pl-8 sm:pl-14 bg-violet-soft/15 border-l-2 border-l-violet flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-canvas cursor-pointer text-body-sm"
                                 >
                                   <div className="flex items-start sm:items-center gap-2 min-w-0">
                                     <span className="text-violet font-mono text-caption shrink-0">
@@ -2909,14 +3147,9 @@ export default function App() {
                                     <span className="font-mono text-caption text-mute shrink-0">
                                       #{testCard.id}
                                     </span>
-                                    <a
-                                      href={testCard.webUrl}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate"
-                                    >
+                                    <span className="text-ink hover:text-link hover:underline line-clamp-2 sm:truncate">
                                       {testCard.title}
-                                    </a>
+                                    </span>
                                   </div>
                                   <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
                                     <span className="text-caption text-body">
@@ -2931,8 +3164,20 @@ export default function App() {
                                         testCard.state
                                       )}`}
                                     >
-                                      {testCard.state}
+                                      {getDisplayStateLabel(testCard)}
                                     </span>
+                                    {testCard.webUrl && (
+                                      <a
+                                        href={testCard.webUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="text-mute hover:text-link p-1"
+                                        title="เปิดใน Azure DevOps"
+                                      >
+                                        <ExternalLink className="w-3.5 h-3.5" />
+                                      </a>
+                                    )}
                                   </div>
                                 </div>
                               ))}
@@ -3058,23 +3303,27 @@ export default function App() {
                                       overflow > 0 ? 'text-error-deep font-semibold' : 'text-body'
                                     }`}
                                   >
-                                    {pct !== null ? `${pct}%` : `${formatNumber(planned)}h`}
+                                    {pct !== null ? (
+                                      <AnimatedCounter value={pct} suffix="%" />
+                                    ) : (
+                                      <AnimatedCounter value={planned} suffix="h" />
+                                    )}
                                   </span>
                                   <div className="relative w-10 sm:w-12" style={{ height: toPx(Math.max(capacity, planned)) }}>
                                     {/* Overflow (red) sits on top of the tube */}
                                     {overflow > 0 && (
                                       <div
-                                        className="absolute left-0 right-0 bg-error"
+                                        className="absolute left-0 right-0 bg-error animate-bar-y transition-all duration-700"
                                         style={{ bottom: toPx(capacity), height: toPx(overflow) }}
                                       />
                                     )}
                                     {/* Tube fill */}
                                     <div
-                                      className="absolute left-0 right-0 bottom-0 bg-warning"
+                                      className="absolute left-0 right-0 bottom-0 bg-warning animate-bar-y transition-all duration-700"
                                       style={{ height: toPx(fill) }}
                                     />
                                     <div
-                                      className="absolute left-0 right-0 bottom-0 bg-success"
+                                      className="absolute left-0 right-0 bottom-0 bg-success animate-bar-y transition-all duration-700"
                                       style={{ height: toPx(doneInTube) }}
                                     />
                                     {/* Tube outline = capacity */}
@@ -3179,25 +3428,27 @@ export default function App() {
                             )}
                           </div>
 
-                          <div className="w-full h-2 bg-canvas-soft-2 rounded-full overflow-hidden flex mb-4">
-                            <div
-                              style={{
-                                width: `${(member.done / member.total) * 100}%`,
-                              }}
-                              className="bg-success h-full"
-                            />
-                            <div
-                              style={{
-                                width: `${(member.review / member.total) * 100}%`,
-                              }}
-                              className="bg-warning h-full"
-                            />
-                            <div
-                              style={{
-                                width: `${((member.active - member.review) / member.total) * 100}%`,
-                              }}
-                              className="bg-link h-full"
-                            />
+                          <div className="w-full h-2 bg-canvas-soft-2 rounded-full overflow-hidden mb-4">
+                            <div className="w-full h-full flex animate-bar-x">
+                              <div
+                                style={{
+                                  width: `${(member.done / member.total) * 100}%`,
+                                }}
+                                className="bg-success h-full transition-all duration-700"
+                              />
+                              <div
+                                style={{
+                                  width: `${(member.review / member.total) * 100}%`,
+                                }}
+                                className="bg-warning h-full transition-all duration-700"
+                              />
+                              <div
+                                style={{
+                                  width: `${((member.active - member.review) / member.total) * 100}%`,
+                                }}
+                                className="bg-link h-full transition-all duration-700"
+                              />
+                            </div>
                           </div>
                         </div>
 
@@ -3305,6 +3556,20 @@ export default function App() {
                       </h2>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {qaReviewCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setQaReviewOnlyFilter((v) => !v)}
+                          className={`h-8 px-3 rounded-sm border text-caption-mono inline-flex items-center gap-1.5 transition-colors ${
+                            qaReviewOnlyFilter
+                              ? 'bg-violet text-white border-violet font-medium'
+                              : 'bg-violet-soft/60 hover:bg-violet-soft border-violet/30 text-violet-deep'
+                          }`}
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          รอ QA ตรวจ (<AnimatedCounter value={qaReviewCount} />)
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setIncompleteOnlyFilter((v) => !v)}
@@ -3322,6 +3587,7 @@ export default function App() {
                         stateFilter !== 'ALL' ||
                         assigneeFilter !== 'ALL' ||
                         incompleteOnlyFilter ||
+                        qaReviewOnlyFilter ||
                         searchQuery) && (
                         <button
                           onClick={() => {
@@ -3329,6 +3595,7 @@ export default function App() {
                             setStateFilter('ALL');
                             setAssigneeFilter('ALL');
                             setIncompleteOnlyFilter(false);
+                            setQaReviewOnlyFilter(false);
                             setSearchQuery('');
                           }}
                           className="h-8 px-3 rounded-sm bg-canvas-soft hover:bg-canvas-soft-2 border border-hairline text-caption-mono text-ink"
@@ -3468,7 +3735,7 @@ export default function App() {
                               item.state
                             )}`}
                           >
-                            {item.state}
+                            {getDisplayStateLabel(item)}
                           </span>
                         </div>
 
@@ -3606,7 +3873,7 @@ export default function App() {
                                   item.state
                                 )}`}
                               >
-                                {item.state}
+                                {getDisplayStateLabel(item)}
                               </span>
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap text-body">
@@ -3695,6 +3962,7 @@ export default function App() {
           isOpen={true}
           customHolidaysMap={customHolidaysMap}
           onToggleHolidayDate={handleToggleHolidayDate}
+          onImportHolidays={handleImportHolidays}
           onResetCustomHolidays={handleResetCustomHolidays}
           defaultHoursPerDay={customDailyHours}
           onChangeDefaultHours={handleChangeDefaultHours}
@@ -3719,6 +3987,7 @@ export default function App() {
             : sprintData.items
         }
         capacities={sprintData.capacities}
+        pullRequests={workspacePullRequests}
         onSelectCard={handleSelectCard}
       />
 

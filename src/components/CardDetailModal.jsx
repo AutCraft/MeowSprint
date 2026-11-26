@@ -13,6 +13,8 @@ import {
   AlertCircle,
   Eye,
   FileText,
+  FlaskConical,
+  ListChecks,
 } from 'lucide-react';
 import {
   getWorkItemTypeMeta,
@@ -21,6 +23,8 @@ import {
   formatNumber,
   hasCardPr,
   isCodeReviewState,
+  isQaReviewCard,
+  getDisplayStateLabel,
 } from '../utils/workItemHelpers.js';
 import { WorkItemTypeBadge, DelayBadge } from './TeamScheduleView.jsx';
 
@@ -38,7 +42,24 @@ export default function CardDetailModal({ item, onClose, config }) {
   if (!item) return null;
 
   const isReview = isCodeReviewState(item.state);
+  const isQaReview = isQaReviewCard(item);
   const cardHasPr = hasCardPr(item);
+  const isTestCard = getWorkItemTypeMeta(item.type).category === 'test';
+
+  const getTestResultBadgeClass = (result) => {
+    const lower = String(result || '').trim().toLowerCase();
+    if (!lower) return 'bg-canvas-soft-2 text-mute border border-hairline';
+    if (lower.includes('pass') || lower.includes('ผ่าน')) {
+      return 'bg-success-soft text-success-deep border border-success/30';
+    }
+    if (lower.includes('fail') || lower.includes('ไม่ผ่าน')) {
+      return 'bg-error-soft text-error-deep border border-error/30';
+    }
+    if (lower.includes('block') || lower.includes('hold')) {
+      return 'bg-warning-soft text-warning-deep border border-warning/30';
+    }
+    return 'bg-violet-soft text-violet-deep border border-violet/30';
+  };
 
   const assigneeName =
     item.assignedTo?.name ||
@@ -91,12 +112,12 @@ export default function CardDetailModal({ item, onClose, config }) {
                   item.state
                 )}`}
               >
-                {item.state}
+                {getDisplayStateLabel(item)}
               </span>
               {isReview && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep border border-warning/40 text-caption-mono font-medium">
                   <Eye className="w-3 h-3" />
-                  {cardHasPr ? 'Review (PR)' : 'Review'}
+                  {isQaReview ? 'รอ QA ตรวจ' : cardHasPr ? 'Review (PR)' : 'Review'}
                 </span>
               )}
             </div>
@@ -137,41 +158,74 @@ export default function CardDetailModal({ item, onClose, config }) {
             )}
           </div>
 
-          {/* Effort Summary Grid */}
-          <div>
-            <div className="text-caption-mono uppercase text-mute mb-2">
-              HOURS & EFFORT (ชั่วโมงการทำงาน)
+          {/* Effort Summary Grid (hidden for Test cards) OR Test Result & Type Summary (for Test cards) */}
+          {isTestCard ? (
+            <div>
+              <div className="text-caption-mono uppercase text-mute mb-2 flex items-center gap-1.5">
+                <FlaskConical className="w-3.5 h-3.5 text-violet" />
+                <span>TEST RESULT & TYPE (ผลการทดสอบ)</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="p-3 rounded-sm bg-canvas-soft border border-hairline">
+                  <div className="text-[10px] font-mono text-mute uppercase">
+                    TEST RESULT
+                  </div>
+                  <div className="mt-1.5">
+                    <span
+                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-caption-mono font-medium ${getTestResultBadgeClass(
+                        item.testResult
+                      )}`}
+                    >
+                      {item.testResult || 'ยังไม่ระบุผล'}
+                    </span>
+                  </div>
+                </div>
+                <div className="p-3 rounded-sm bg-canvas-soft border border-hairline">
+                  <div className="text-[10px] font-mono text-mute uppercase">
+                    TEST TYPE
+                  </div>
+                  <div className="text-body-sm-strong font-mono text-ink mt-1.5">
+                    {item.testType || '—'}
+                  </div>
+                </div>
+              </div>
             </div>
-            <div className="grid grid-cols-3 gap-2.5">
-              <div className="p-3 rounded-sm bg-canvas-soft border border-hairline">
-                <div className="text-[10px] font-mono text-mute uppercase">
-                  PLANNED EFFORT
-                </div>
-                <div className="text-body-md-strong font-mono text-ink mt-0.5">
-                  {formatNumber(item.plannedEffort)}h
-                </div>
+          ) : (
+            <div>
+              <div className="text-caption-mono uppercase text-mute mb-2">
+                HOURS & EFFORT (ชั่วโมงการทำงาน)
               </div>
-              <div className="p-3 rounded-sm bg-canvas-soft border border-hairline">
-                <div className="text-[10px] font-mono text-mute uppercase">
-                  ACTUAL EFFORT
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="p-3 rounded-sm bg-canvas-soft border border-hairline">
+                  <div className="text-[10px] font-mono text-mute uppercase">
+                    PLANNED EFFORT
+                  </div>
+                  <div className="text-body-md-strong font-mono text-ink mt-0.5">
+                    {formatNumber(item.plannedEffort)}h
+                  </div>
                 </div>
-                <div className="text-body-md-strong font-mono text-ink mt-0.5">
-                  {formatNumber(item.actualEffort)}h
+                <div className="p-3 rounded-sm bg-canvas-soft border border-hairline">
+                  <div className="text-[10px] font-mono text-mute uppercase">
+                    ACTUAL EFFORT
+                  </div>
+                  <div className="text-body-md-strong font-mono text-ink mt-0.5">
+                    {formatNumber(item.actualEffort)}h
+                  </div>
                 </div>
-              </div>
-              <div className="p-3 rounded-sm bg-canvas-soft border border-hairline">
-                <div className="text-[10px] font-mono text-mute uppercase">
-                  REMAINING WORK
-                </div>
-                <div className="text-body-md-strong font-mono text-ink mt-0.5">
-                  {formatNumber(item.remainingWork)}h
+                <div className="p-3 rounded-sm bg-canvas-soft border border-hairline">
+                  <div className="text-[10px] font-mono text-mute uppercase">
+                    REMAINING WORK
+                  </div>
+                  <div className="text-body-md-strong font-mono text-ink mt-0.5">
+                    {formatNumber(item.remainingWork)}h
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          )}
 
           {/* Assignee & Dates Details Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className={`grid grid-cols-1 ${isTestCard ? '' : 'sm:grid-cols-2'} gap-4`}>
             {/* Assignee */}
             <div className="space-y-1.5 p-3 rounded-sm bg-canvas border border-hairline">
               <div className="text-caption-mono uppercase text-mute flex items-center gap-1.5">
@@ -204,36 +258,83 @@ export default function CardDetailModal({ item, onClose, config }) {
               </div>
             </div>
 
-            {/* Dates */}
-            <div className="space-y-1.5 p-3 rounded-sm bg-canvas border border-hairline">
-              <div className="text-caption-mono uppercase text-mute flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5" />
-                <span>กำหนดเวลา (SCHEDULE)</span>
-              </div>
-              <div className="space-y-1 text-caption-mono pt-1 text-body">
-                <div className="flex justify-between">
-                  <span className="text-mute">วันเริ่มต้น:</span>
-                  <span className="text-ink font-medium">
-                    {formatDateShort(item.startDate || item.rawStartDate)}
-                  </span>
+            {/* Dates (hidden for Test cards) */}
+            {!isTestCard && (
+              <div className="space-y-1.5 p-3 rounded-sm bg-canvas border border-hairline">
+                <div className="text-caption-mono uppercase text-mute flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>กำหนดเวลา (SCHEDULE)</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-mute">วันครบกำหนด (Due):</span>
-                  <span className="text-ink font-medium">
-                    {formatDateShort(item.dueDate || item.finishDate || item.rawFinishDate)}
-                  </span>
-                </div>
-                {item.closedDate && (
+                <div className="space-y-1 text-caption-mono pt-1 text-body">
                   <div className="flex justify-between">
-                    <span className="text-mute">วันที่ปิด (Closed):</span>
-                    <span className="text-success-deep font-medium">
-                      {formatDateShort(item.closedDate)}
+                    <span className="text-mute">วันเริ่มต้น:</span>
+                    <span className="text-ink font-medium">
+                      {formatDateShort(item.startDate || item.rawStartDate)}
                     </span>
                   </div>
-                )}
+                  <div className="flex justify-between">
+                    <span className="text-mute">วันครบกำหนด (Due):</span>
+                    <span className="text-ink font-medium">
+                      {formatDateShort(item.dueDate || item.finishDate || item.rawFinishDate)}
+                    </span>
+                  </div>
+                  {item.closedDate && (
+                    <div className="flex justify-between">
+                      <span className="text-mute">วันที่ปิด (Closed):</span>
+                      <span className="text-success-deep font-medium">
+                        {formatDateShort(item.closedDate)}
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </div>
+
+          {/* Test Steps (for Test cards) */}
+          {isTestCard && (
+            <div className="p-3.5 rounded-sm bg-canvas border border-hairline space-y-2">
+              <div className="text-caption-mono uppercase text-mute flex items-center gap-1.5 font-semibold">
+                <ListChecks className="w-3.5 h-3.5 text-violet" />
+                <span>TEST STEPS (ขั้นตอนการทดสอบ)</span>
+              </div>
+              {Array.isArray(item.testSteps) && item.testSteps.length > 0 ? (
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                  {item.testSteps.map((step, idx) => (
+                    <div
+                      key={idx}
+                      className="p-2.5 rounded-sm bg-canvas-soft border border-hairline space-y-1.5"
+                    >
+                      <div className="flex items-start gap-2">
+                        <span className="px-1.5 py-0.5 rounded bg-violet-soft text-violet-deep font-mono text-[10px] font-semibold shrink-0">
+                          #{idx + 1}
+                        </span>
+                        <div className="text-body-sm text-ink whitespace-pre-wrap leading-relaxed min-w-0">
+                          {step.action || '—'}
+                        </div>
+                      </div>
+                      {step.expected && (
+                        <div className="pl-7 text-caption text-body whitespace-pre-wrap leading-relaxed border-t border-hairline/60 pt-1">
+                          <span className="font-mono text-[10px] uppercase text-success-deep font-semibold mr-1.5">
+                            Expected:
+                          </span>
+                          {step.expected}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : item.testStepsText ? (
+                <div className="text-body-sm text-ink whitespace-pre-wrap leading-relaxed max-h-60 overflow-y-auto pr-1">
+                  {item.testStepsText}
+                </div>
+              ) : (
+                <div className="text-caption text-mute italic">
+                  ยังไม่มีข้อมูล Test Steps ในการ์ดนี้
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Description */}
           {item.description && (
