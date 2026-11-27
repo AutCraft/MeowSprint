@@ -851,12 +851,19 @@ export default function AIChatBot({
   capacities = [],
   pullRequests = [],
   onSelectCard,
+  onOpen,
 }) {
   const project = propProject || config?.project || 'Project';
   const iterationName =
     propIterationName || iteration?.name || 'Current Sprint';
 
   const [isOpen, setIsOpen] = useState(false);
+
+  useEffect(() => {
+    if (isOpen && typeof onOpen === 'function') {
+      onOpen();
+    }
+  }, [isOpen, onOpen]);
   const [hasConsented, setHasConsented] = useState(
     () => localStorage.getItem(AI_CONSENT_STORAGE) === 'accepted'
   );

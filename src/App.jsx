@@ -676,6 +676,7 @@ export default function App() {
   );
 
   // 3. Load primary sprint work items + capacities
+  const sprintFetchAbortRef = useRef(null);
   const fetchSprintItems = useCallback(async () => {
     if (!session || !selectedIterationPath) return;
 
@@ -710,6 +711,12 @@ export default function App() {
 
     if (selectedTeams.length === 0) return;
 
+    if (sprintFetchAbortRef.current) {
+      sprintFetchAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    sprintFetchAbortRef.current = controller;
+
     setLoadingItems(true);
     setError(null);
     try {
@@ -721,7 +728,10 @@ export default function App() {
         iterationId: iterObj?.id || '',
         filterByTeamArea: 'true',
       });
-      const data = await apiFetch(`/api/sprint-items?${params.toString()}`);
+      const data = await apiFetch(`/api/sprint-items?${params.toString()}`, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       const rawItems = data.items || [];
       const normalizedItems = rawItems.map((it) => ({
         ...it,
@@ -737,31 +747,47 @@ export default function App() {
 
       setExpandedPbis(new Set());
     } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted) return;
       setError(err.message);
     } finally {
-      setLoadingItems(false);
+      if (sprintFetchAbortRef.current === controller) {
+        setLoadingItems(false);
+      }
     }
   }, [session, selectedTeams, teams.length, selectedIterationPath, iterations]);
 
   useEffect(() => {
     fetchSprintItems();
+    return () => {
+      if (sprintFetchAbortRef.current) {
+        sprintFetchAbortRef.current.abort();
+      }
+    };
   }, [fetchSprintItems]);
+
+  // Lazy-load AI context (active PRs & all-sprint items) only when the user opens AI Chatbot
+  const [aiContextRequested, setAiContextRequested] = useState(false);
+  const handleAiChatOpen = useCallback(() => {
+    setAiContextRequested(true);
+  }, []);
 
   // Background fetch active Pull Requests so AI Chatbot knows which cards have PRs and what each PR is about
   useEffect(() => {
-    if (!session || session.mode === 'csv' || !config.project) {
-      setWorkspacePullRequests([]);
+    if (!aiContextRequested || !session || session.mode === 'csv' || !config.project) {
+      if (!session || session.mode === 'csv') setWorkspacePullRequests([]);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     (async () => {
       try {
         const params = new URLSearchParams({ status: 'active' });
         if (selectedTeams.length > 0) {
           params.set('teams', selectedTeams.join(','));
         }
-        const data = await apiFetch(`/api/pull-requests?${params.toString()}`);
-        if (!cancelled && Array.isArray(data?.pullRequests)) {
+        const data = await apiFetch(`/api/pull-requests?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted && Array.isArray(data?.pullRequests)) {
           setWorkspacePullRequests(data.pullRequests);
         }
       } catch {
@@ -769,33 +795,43 @@ export default function App() {
       }
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [session, config.project, selectedTeams]);
+  }, [aiContextRequested, session, config.project, selectedTeams]);
 
-  // Auto-refresh when returning to the browser tab after being idle or when a load error occurred
+  // Auto-refresh when returning to the browser tab after being idle or when a non-429 load error occurred
   const lastHiddenAtRef = useRef(null);
+  const lastAutoRefreshAtRef = useRef(0);
   useEffect(() => {
     const STALE_TAB_MS = 3 * 60 * 1000; // 3 minutes
+    const AUTO_REFRESH_COOLDOWN_MS = 30 * 1000; // 30 seconds cooldown
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         lastHiddenAtRef.current = Date.now();
         return;
       }
       if (document.visibilityState === 'visible') {
+        const now = Date.now();
         const hiddenMs = lastHiddenAtRef.current
-          ? Date.now() - lastHiddenAtRef.current
+          ? now - lastHiddenAtRef.current
           : 0;
         lastHiddenAtRef.current = null;
 
         if (!session || session.mode === 'csv') return;
+        if (now - lastAutoRefreshAtRef.current < AUTO_REFRESH_COOLDOWN_MS) return;
 
-        // If initial bootstrap failed (no teams/iterations) or error is showing after long idle, reload cleanly
-        if (error && (teams.length === 0 || iterations.length === 0)) {
+        const isRateLimitError =
+          typeof error === 'string' &&
+          (error.includes('429') || error.toLowerCase().includes('too many requests'));
+
+        // If initial bootstrap failed (no teams/iterations) and not rate-limited, reload cleanly
+        if (error && !isRateLimitError && (teams.length === 0 || iterations.length === 0)) {
+          lastAutoRefreshAtRef.current = now;
           window.location.reload();
           return;
         }
-        if (error || hiddenMs >= STALE_TAB_MS) {
+        if ((error && !isRateLimitError) || hiddenMs >= STALE_TAB_MS) {
+          lastAutoRefreshAtRef.current = now;
           fetchSprintItems();
         }
       }
@@ -807,9 +843,9 @@ export default function App() {
     };
   }, [session, error, teams.length, iterations.length, fetchSprintItems]);
 
-  // Background fetch all workspace items across all sprints for AI assistant context
-  const fetchAllWorkspaceItems = useCallback(async () => {
-    if (!session || selectedTeams.length === 0) return;
+  // Background fetch all workspace items across all sprints for AI assistant context (lazy-loaded on AI open)
+  const fetchAllWorkspaceItems = useCallback(async (signal) => {
+    if (!aiContextRequested || !session || selectedTeams.length === 0) return;
     if (session.mode === 'csv') {
       if (session.csvData?.items) {
         setAllWorkspaceItems(session.csvData.items);
@@ -822,8 +858,10 @@ export default function App() {
         allSprints: 'true',
         filterByTeamArea: 'true',
       });
-      const data = await apiFetch(`/api/sprint-items?${params.toString()}`);
-      if (Array.isArray(data?.items) && data.items.length > 0) {
+      const data = await apiFetch(`/api/sprint-items?${params.toString()}`, {
+        signal,
+      });
+      if (!signal?.aborted && Array.isArray(data?.items) && data.items.length > 0) {
         const normalized = data.items.map((it) => ({
           ...it,
           type: it.type?.toLowerCase().includes('bug') ? 'Bug' : it.type,
@@ -833,18 +871,27 @@ export default function App() {
     } catch {
       // Background AI context fetch error is non-blocking
     }
-  }, [session, selectedTeams]);
+  }, [aiContextRequested, session, selectedTeams]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchAllWorkspaceItems();
-    }, 1500);
-    return () => clearTimeout(timer);
-  }, [fetchAllWorkspaceItems]);
+    if (!aiContextRequested) return;
+    const controller = new AbortController();
+    fetchAllWorkspaceItems(controller.signal);
+    return () => controller.abort();
+  }, [aiContextRequested, fetchAllWorkspaceItems]);
 
-  // 4. Load comparison sprint work items + capacities
+  // 4. Load comparison sprint work items + capacities (only when primary load finishes & tab needs it)
+  const needsCompareData =
+    activeTab === 'overview' || activeTab === 'compare' || activeTab === 'report';
+  const compareFetchAbortRef = useRef(null);
   const fetchCompareSprintItems = useCallback(async () => {
-    if (!session || !compareIterationPath) return;
+    if (!session || !compareIterationPath || !needsCompareData) return;
+
+    // Avoid duplicate API call when compare sprint is the same as the currently loaded sprint
+    if (compareIterationPath === selectedIterationPath) {
+      setCompareSprintData(sprintData);
+      return;
+    }
 
     if (session.mode === 'csv' && session.csvData) {
       const allItems = session.csvData.items || [];
@@ -865,7 +912,13 @@ export default function App() {
       return;
     }
 
-    if (selectedTeams.length === 0) return;
+    if (selectedTeams.length === 0 || loadingItems) return;
+
+    if (compareFetchAbortRef.current) {
+      compareFetchAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    compareFetchAbortRef.current = controller;
 
     setLoadingCompare(true);
     try {
@@ -877,7 +930,10 @@ export default function App() {
         iterationId: iterObj?.id || '',
         filterByTeamArea: 'true',
       });
-      const data = await apiFetch(`/api/sprint-items?${params.toString()}`);
+      const data = await apiFetch(`/api/sprint-items?${params.toString()}`, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       const rawCompareItems = data.items || [];
       const normalizedCompareItems = rawCompareItems.map((it) => ({
         ...it,
@@ -893,12 +949,28 @@ export default function App() {
     } catch {
       // ignore compare fetch error
     } finally {
-      setLoadingCompare(false);
+      if (compareFetchAbortRef.current === controller) {
+        setLoadingCompare(false);
+      }
     }
-  }, [session, selectedTeams, compareIterationPath, iterations]);
+  }, [
+    session,
+    selectedTeams,
+    compareIterationPath,
+    selectedIterationPath,
+    sprintData,
+    iterations,
+    needsCompareData,
+    loadingItems,
+  ]);
 
   useEffect(() => {
     fetchCompareSprintItems();
+    return () => {
+      if (compareFetchAbortRef.current) {
+        compareFetchAbortRef.current.abort();
+      }
+    };
   }, [fetchCompareSprintItems]);
 
   // Derived metrics & analytics
@@ -3989,6 +4061,7 @@ export default function App() {
         capacities={sprintData.capacities}
         pullRequests={workspacePullRequests}
         onSelectCard={handleSelectCard}
+        onOpen={handleAiChatOpen}
       />
 
       {/* Footer */}
