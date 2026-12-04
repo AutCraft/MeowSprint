@@ -23,6 +23,7 @@ import {
   cleanLatexMath,
 } from '../utils/workItemHelpers.js';
 import CustomDropdown from './CustomDropdown.jsx';
+import { useI18n } from '../i18n/index.jsx';
 
 const AI_KEY_STORAGE = 'meowsprint_ai_api_key_v1';
 const AI_PROVIDER_STORAGE = 'meowsprint_ai_provider_v1';
@@ -175,13 +176,13 @@ function executeAiTool(toolName, args, ctx) {
     const iterShort = c.iterationPath ? c.iterationPath.split('\\').pop() : iterationName;
     const prInfo = c.hasPr ? ` [PR:${c.prCount || 1}]` : '';
     const delayInfo = c.delayStatus === 'overdue' ? ` [Overdue ${c.delayDays || 0}d]` : '';
-    return `- #${c.id} [${typeMeta.label || c.type}] ${c.title} | ผู้ทำ: ${owner} | สถานะ: ${c.state}${prInfo}${delayInfo} | Sprint: ${iterShort} | ${formatNumber(c.plannedEffort || 0)}h/${formatNumber(c.actualEffort || 0)}h`;
+    return `- #${c.id} [${typeMeta.label || c.type}] ${c.title} | Assignee: ${owner} | State: ${c.state}${prInfo}${delayInfo} | Sprint: ${iterShort} | ${formatNumber(c.plannedEffort || 0)}h/${formatNumber(c.actualEffort || 0)}h`;
   };
 
   if (toolName === 'get_sprint_cards') {
     const sprintRes = matchSprint(args.sprint || iterationName);
     if (!sprintRes.matched) {
-      return `ไม่พบ Sprint "${args.sprint}" ในระบบ — รายชื่อ Sprint ที่ถูกต้องคือ: ${sprintRes.available.slice(0, 20).join(', ')}`;
+      return `Sprint "${args.sprint}" not found — valid sprint names are: ${sprintRes.available.slice(0, 20).join(', ')}`;
     }
     const targetSprint = sprintRes.matched;
     let list = combinedItems.filter(
@@ -202,9 +203,9 @@ function executeAiTool(toolName, args, ctx) {
     const limit = Math.min(Math.max(1, Number(args.limit) || MAX_TOOL_RESULTS), MAX_TOOL_RESULTS);
     const sliced = list.slice(0, limit);
     if (sliced.length === 0) {
-      return `Sprint "${targetSprint}" ไม่พบการ์ดที่ตรงเงื่อนไข (มีทั้งหมด ${list.length} ใบ)`;
+      return `Sprint "${targetSprint}" has no matching cards (${list.length} total)`;
     }
-    return `Sprint "${targetSprint}" (แสดง ${sliced.length} จาก ${list.length} ใบ):\n${sliced.map(formatCompactCard).join('\n')}`;
+    return `Sprint "${targetSprint}" (showing ${sliced.length} of ${list.length} cards):\n${sliced.map(formatCompactCard).join('\n')}`;
   }
 
   if (toolName === 'search_cards') {
@@ -212,7 +213,7 @@ function executeAiTool(toolName, args, ctx) {
     if (args.sprint) {
       const sprintRes = matchSprint(args.sprint);
       if (!sprintRes.matched) {
-        return `ไม่พบ Sprint "${args.sprint}" — รายชื่อ Sprint ที่ถูกต้องคือ: ${sprintRes.available.slice(0, 20).join(', ')}`;
+        return `Sprint "${args.sprint}" not found — valid sprint names are: ${sprintRes.available.slice(0, 20).join(', ')}`;
       }
       list = list.filter(
         (c) => (c.iterationPath ? c.iterationPath.split('\\').pop() : iterationName) === sprintRes.matched
@@ -243,16 +244,16 @@ function executeAiTool(toolName, args, ctx) {
     const limit = Math.min(Math.max(1, Number(args.limit) || MAX_TOOL_RESULTS), MAX_TOOL_RESULTS);
     const sliced = list.slice(0, limit);
     if (sliced.length === 0) {
-      return `ไม่พบการ์ดที่ตรงกับเงื่อนไขที่ค้นหา (จากทั้งหมด ${combinedItems.length} ใบ)`;
+      return `No cards matched the search criteria (out of ${combinedItems.length} total cards)`;
     }
-    return `ผลการค้นหา (แสดง ${sliced.length} จาก ${list.length} ใบ):\n${sliced.map(formatCompactCard).join('\n')}`;
+    return `Search results (showing ${sliced.length} of ${list.length} cards):\n${sliced.map(formatCompactCard).join('\n')}`;
   }
 
   if (toolName === 'get_card_detail') {
     const idNum = Number(String(args.id || '').replace(/^#/, '').trim());
     const card = combinedItems.find((c) => Number(c.id) === idNum);
     if (!card) {
-      return `ไม่พบการ์ด #${args.id || ''} ในข้อมูลที่โหลดมา (อาจอยู่นอกโปรเจกต์/ทีมที่เลือก)`;
+      return `Card #${args.id || ''} not found in loaded data (it may belong to another project or team)`;
     }
     const typeMeta = getWorkItemTypeMeta(card.type);
     const iterShort = card.iterationPath ? card.iterationPath.split('\\').pop() : iterationName;
@@ -267,20 +268,20 @@ function executeAiTool(toolName, args, ctx) {
     const linkedPrs = pullRequests.filter((pr) => getPrLinkedIds(pr).includes(idNum));
     const prLines =
       linkedPrs.length > 0
-        ? `Pull Requests ที่ผูกอยู่ (${linkedPrs.length}):\n` +
+        ? `Linked Pull Requests (${linkedPrs.length}):\n` +
           linkedPrs
             .map((pr) => {
               const prId = pr.pullRequestId ?? pr.id;
               const repo = pr.repository?.name || pr.repoName || '';
               const prDesc = pr.description ? ` — ${String(pr.description).replace(/\s+/g, ' ').slice(0, 220)}` : '';
-              return `  • PR #${prId} [${repo}] "${pr.title}" (${pr.sourceBranch} → ${pr.targetBranch}) โดย ${pr.createdBy?.name || 'Unknown'} [${pr.isDraft ? 'Draft' : pr.status}]${prDesc}`;
+              return `  • PR #${prId} [${repo}] "${pr.title}" (${pr.sourceBranch} → ${pr.targetBranch}) by ${pr.createdBy?.name || 'Unknown'} [${pr.isDraft ? 'Draft' : pr.status}]${prDesc}`;
             })
             .join('\n')
         : card.hasPr
-        ? `Pull Request: มีการเปิด PR แล้ว (${card.prCount || 1} รายการ)`
-        : 'Pull Request: ยังไม่มี PR ที่เปิดอยู่';
+        ? `Pull Request: PR already opened (${card.prCount || 1} item(s))`
+        : 'Pull Request: No open PR';
     return [
-      `รายละเอียดการ์ด #${card.id} [${typeMeta.label || card.type}] ${card.title}`,
+      `Card Details #${card.id} [${typeMeta.label || card.type}] ${card.title}`,
       `State: ${card.state} | Assignee: ${card.assignedTo?.name || 'Unassigned'} | Sprint: ${iterShort}`,
       `Effort: Plan ${formatNumber(card.plannedEffort || 0)}h / Act ${formatNumber(card.actualEffort || 0)}h / Rem ${formatNumber(card.remainingWork || 0)}h`,
       card.parentId ? `Parent: #${card.parentId}` : '',
@@ -331,10 +332,10 @@ function executeAiTool(toolName, args, ctx) {
     }
     const sliced = list.slice(0, 30);
     if (sliced.length === 0) {
-      return `ไม่พบ Pull Request ที่ตรงเงื่อนไข (มี PR ที่เปิดอยู่ทั้งหมด ${pullRequests.length} รายการ)`;
+      return `No matching Pull Requests found (${pullRequests.length} open PRs total)`;
     }
     return (
-      `รายการ Pull Requests ที่เปิดอยู่ (แสดง ${sliced.length} จาก ${list.length} รายการ):\n` +
+      `Open Pull Requests (showing ${sliced.length} of ${list.length}):\n` +
       sliced
         .map((pr) => {
           const prId = pr.pullRequestId ?? pr.id;
@@ -343,11 +344,11 @@ function executeAiTool(toolName, args, ctx) {
           const linked =
             linkedIds.length > 0
               ? linkedIds.map((wid) => `#${wid}`).join(', ')
-              : 'ไม่ได้ผูกการ์ด';
+              : 'No linked card';
           const desc = pr.description
-            ? ` | รายละเอียด: ${String(pr.description).replace(/\s+/g, ' ').slice(0, 220)}`
+            ? ` | Description: ${String(pr.description).replace(/\s+/g, ' ').slice(0, 220)}`
             : '';
-          return `- PR #${prId} [${repo}] ${pr.title} | ผู้สร้าง: ${pr.createdBy?.name || 'Unknown'} | Branch: ${pr.sourceBranch} → ${pr.targetBranch} | สถานะ: ${pr.isDraft ? 'Draft' : pr.status} | ผูกการ์ด: ${linked}${desc}`;
+          return `- PR #${prId} [${repo}] ${pr.title} | Author: ${pr.createdBy?.name || 'Unknown'} | Branch: ${pr.sourceBranch} → ${pr.targetBranch} | Status: ${pr.isDraft ? 'Draft' : pr.status} | Linked Cards: ${linked}${desc}`;
         })
         .join('\n')
     );
@@ -356,14 +357,14 @@ function executeAiTool(toolName, args, ctx) {
   if (toolName === 'get_member_workload') {
     const mRes = matchMember(args.name);
     if (!mRes.matched) {
-      return `ไม่พบสมาชิกชื่อ "${args.name || ''}" — รายชื่อสมาชิกในทีมคือ: ${mRes.available.slice(0, 25).join(', ')}`;
+      return `Member "${args.name || ''}" not found — team members are: ${mRes.available.slice(0, 25).join(', ')}`;
     }
     const targetName = mRes.matched;
     let targetSprint = iterationName;
     if (args.sprint) {
       const sRes = matchSprint(args.sprint);
       if (!sRes.matched) {
-        return `ไม่พบ Sprint "${args.sprint}" — รายชื่อ Sprint ที่ถูกต้องคือ: ${sRes.available.slice(0, 20).join(', ')}`;
+        return `Sprint "${args.sprint}" not found — valid sprint names are: ${sRes.available.slice(0, 20).join(', ')}`;
       }
       targetSprint = sRes.matched;
     }
@@ -383,49 +384,34 @@ function executeAiTool(toolName, args, ctx) {
     const daysOff = Array.isArray(cap?.daysOff) ? cap.daysOff.length : 0;
     const sliced = memberCards.slice(0, MAX_TOOL_RESULTS);
     return [
-      `ภาระงานของ ${targetName} (Sprint: ${targetSprint || 'ทั้งหมด'}): Capacity ${capHours}h/วัน, วันลา ${daysOff} วัน, การ์ดทั้งหมด ${memberCards.length} ใบ`,
-      sliced.length > 0 ? sliced.map(formatCompactCard).join('\n') : 'ไม่มีการ์ดที่ได้รับมอบหมายใน Sprint นี้',
+      `Workload for ${targetName} (Sprint: ${targetSprint || 'All'}): Capacity ${capHours}h/day, Days off: ${daysOff}, Total cards: ${memberCards.length}`,
+      sliced.length > 0 ? sliced.map(formatCompactCard).join('\n') : 'No cards assigned in this Sprint',
     ].join('\n');
   }
 
-  return 'ไม่พบข้อมูลที่ร้องขอ';
+  return 'Requested information not found';
 }
 
 const PROVIDER_PRESETS = {
   default: {
-    label: 'Default (ค่าเริ่มต้น)',
     defaultModel: '',
     defaultEndpoint: '',
-    keyPlaceholder: 'ใช้งานการตั้งค่าเริ่มต้นของระบบ',
-    modelHint: 'ค่าเริ่มต้นของระบบ',
   },
   gemini: {
-    label: 'Google Gemini API',
     defaultModel: 'gemini-2.0-flash',
     defaultEndpoint: 'https://generativelanguage.googleapis.com/v1beta',
-    keyPlaceholder: 'กรอก Gemini API Key (AIza...)',
-    modelHint: 'เช่น gemini-2.0-flash, gemini-1.5-pro',
   },
   claude: {
-    label: 'Anthropic Claude API',
     defaultModel: 'claude-3-5-sonnet-latest',
     defaultEndpoint: 'https://api.anthropic.com/v1/messages',
-    keyPlaceholder: 'กรอก Anthropic API Key (sk-ant-...)',
-    modelHint: 'เช่น claude-3-5-sonnet-latest, claude-3-5-haiku-latest',
   },
   openai: {
-    label: 'OpenAI API',
     defaultModel: 'gpt-4o-mini',
     defaultEndpoint: 'https://api.openai.com/v1/chat/completions',
-    keyPlaceholder: 'กรอก OpenAI API Key (sk-...)',
-    modelHint: 'เช่น gpt-4o-mini, gpt-4o',
   },
   custom: {
-    label: 'Custom / เจ้าอื่นๆ (TokenMe, OpenRouter, Groq, DeepSeek, Ollama)',
     defaultModel: 'nvidia/glm-5.3-flash-nvfp4',
     defaultEndpoint: 'https://api.tokenme.limited/api/v1/chat/completions',
-    keyPlaceholder: 'กรอก API Key ของผู้ให้บริการ (เช่น TokenMe API Key)',
-    modelHint: 'เช่น nvidia/glm-5.3-flash-nvfp4, deepseek-chat, llama-3.3-70b-versatile',
   },
 };
 
@@ -515,7 +501,7 @@ const TABLE_ALIGN_CLASS = {
   center: 'text-center',
   right: 'text-right',
 };
-function parseDiscordInline(text, keyPrefix = 'in', onSelectCard) {
+function parseDiscordInline(text, keyPrefix = 'in', onSelectCard, t) {
   if (!text) return null;
   const tokenRegex =
     /(\*\*\*[\s\S]+?\*\*\*|\*\*[\s\S]+?\*\*|__[\s\S]+?__|~~[\s\S]+?~~|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_)/g;
@@ -528,28 +514,28 @@ function parseDiscordInline(text, keyPrefix = 'in', onSelectCard) {
     if (part.startsWith('***') && part.endsWith('***') && part.length > 6) {
       return (
         <strong key={key} className="font-bold italic text-ink">
-          {parseDiscordInline(part.slice(3, -3), key, onSelectCard)}
+          {parseDiscordInline(part.slice(3, -3), key, onSelectCard, t)}
         </strong>
       );
     }
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={key} className="font-semibold text-ink">
-          {parseDiscordInline(part.slice(2, -2), key, onSelectCard)}
+          {parseDiscordInline(part.slice(2, -2), key, onSelectCard, t)}
         </strong>
       );
     }
     if (part.startsWith('__') && part.endsWith('__') && part.length > 4) {
       return (
         <span key={key} className="underline underline-offset-2">
-          {parseDiscordInline(part.slice(2, -2), key, onSelectCard)}
+          {parseDiscordInline(part.slice(2, -2), key, onSelectCard, t)}
         </span>
       );
     }
     if (part.startsWith('~~') && part.endsWith('~~') && part.length > 4) {
       return (
         <del key={key} className="line-through opacity-75">
-          {parseDiscordInline(part.slice(2, -2), key, onSelectCard)}
+          {parseDiscordInline(part.slice(2, -2), key, onSelectCard, t)}
         </del>
       );
     }
@@ -570,7 +556,7 @@ function parseDiscordInline(text, keyPrefix = 'in', onSelectCard) {
     ) {
       return (
         <em key={key} className="italic">
-          {parseDiscordInline(part.slice(1, -1), key, onSelectCard)}
+          {parseDiscordInline(part.slice(1, -1), key, onSelectCard, t)}
         </em>
       );
     }
@@ -592,7 +578,7 @@ function parseDiscordInline(text, keyPrefix = 'in', onSelectCard) {
                   onSelectCard(cardId);
                 }
               }}
-              title={`คลิกเพื่อดูรายละเอียดการ์ด #${cardId}`}
+              title={t('Click to view details for card #{{id}}', { id: cardId })}
               className="text-link underline hover:text-link-deep font-mono font-medium inline cursor-pointer select-text mx-0.5"
             >
               #{cardId}
@@ -608,6 +594,7 @@ function parseDiscordInline(text, keyPrefix = 'in', onSelectCard) {
 }
 
 function DiscordMarkdownMessage({ text, isUser = false, onSelectCard }) {
+  const { t } = useI18n();
   if (!text) return null;
   const cleanText = cleanLatexMath(text);
   if (isUser) {
@@ -684,7 +671,8 @@ function DiscordMarkdownMessage({ text, isUser = false, onSelectCard }) {
                               {parseDiscordInline(
                                 header,
                                 `th-${bIdx}-${lIdx}-${hIdx}`,
-                                onSelectCard
+                                onSelectCard,
+                                t
                               )}
                             </th>
                           ))}
@@ -708,7 +696,8 @@ function DiscordMarkdownMessage({ text, isUser = false, onSelectCard }) {
                                   {parseDiscordInline(
                                     row[cIdx] ?? '',
                                     `td-${bIdx}-${lIdx}-${rIdx}-${cIdx}`,
-                                    onSelectCard
+                                    onSelectCard,
+                                    t
                                   )}
                                 </td>
                               ))}
@@ -750,7 +739,7 @@ function DiscordMarkdownMessage({ text, isUser = false, onSelectCard }) {
                     : 'text-caption uppercase tracking-wide text-body'
                 }`}
               >
-                {parseDiscordInline(hText, `h-${bIdx}-${lIdx}`, onSelectCard)}
+                {parseDiscordInline(hText, `h-${bIdx}-${lIdx}`, onSelectCard, t)}
               </div>
             );
             continue;
@@ -764,7 +753,7 @@ function DiscordMarkdownMessage({ text, isUser = false, onSelectCard }) {
                 key={`ln-${lIdx}`}
                 className="pl-2.5 border-l-2 border-link/60 text-body italic"
               >
-                {parseDiscordInline(quoteText, `q-${bIdx}-${lIdx}`, onSelectCard)}
+                {parseDiscordInline(quoteText, `q-${bIdx}-${lIdx}`, onSelectCard, t)}
               </div>
             );
             continue;
@@ -787,7 +776,8 @@ function DiscordMarkdownMessage({ text, isUser = false, onSelectCard }) {
                   {parseDiscordInline(
                     ulMatch[3],
                     `ul-${bIdx}-${lIdx}`,
-                    onSelectCard
+                    onSelectCard,
+                    t
                   )}
                 </span>
               </div>
@@ -812,7 +802,8 @@ function DiscordMarkdownMessage({ text, isUser = false, onSelectCard }) {
                   {parseDiscordInline(
                     olMatch[3],
                     `ol-${bIdx}-${lIdx}`,
-                    onSelectCard
+                    onSelectCard,
+                    t
                   )}
                 </span>
               </div>
@@ -822,7 +813,7 @@ function DiscordMarkdownMessage({ text, isUser = false, onSelectCard }) {
 
           elements.push(
             <div key={`ln-${lIdx}`}>
-              {parseDiscordInline(line, `p-${bIdx}-${lIdx}`, onSelectCard)}
+              {parseDiscordInline(line, `p-${bIdx}-${lIdx}`, onSelectCard, t)}
             </div>
           );
         }
@@ -852,7 +843,10 @@ export default function AIChatBot({
   pullRequests = [],
   onSelectCard,
   onOpen,
+  onConsentChange,
+  onPrivacyConsentChange,
 }) {
+  const { t, lang, aiLanguageName } = useI18n();
   const project = propProject || config?.project || 'Project';
   const iterationName =
     propIterationName || iteration?.name || 'Current Sprint';
@@ -914,25 +908,77 @@ export default function AIChatBot({
     };
   }, []);
 
+  const providerPresets = useMemo(
+    () => ({
+      default: {
+        ...PROVIDER_PRESETS.default,
+        label: t('Default (System Default)'),
+        keyPlaceholder: t('Uses system default configuration'),
+        modelHint: t('System default'),
+      },
+      gemini: {
+        ...PROVIDER_PRESETS.gemini,
+        label: 'Google Gemini API',
+        keyPlaceholder: t('Enter Gemini API Key (AIza...)'),
+        modelHint: t('e.g. gemini-2.0-flash, gemini-1.5-pro'),
+      },
+      claude: {
+        ...PROVIDER_PRESETS.claude,
+        label: 'Anthropic Claude API',
+        keyPlaceholder: t('Enter Anthropic API Key (sk-ant-...)'),
+        modelHint: t('e.g. claude-3-5-sonnet-latest, claude-3-5-haiku-latest'),
+      },
+      openai: {
+        ...PROVIDER_PRESETS.openai,
+        label: 'OpenAI API',
+        keyPlaceholder: t('Enter OpenAI API Key (sk-...)'),
+        modelHint: t('e.g. gpt-4o-mini, gpt-4o'),
+      },
+      custom: {
+        ...PROVIDER_PRESETS.custom,
+        label: t('Custom / Other Providers (TokenMe, OpenRouter, Groq, DeepSeek, Ollama)'),
+        keyPlaceholder: t('Enter provider API Key (e.g. TokenMe API Key)'),
+        modelHint: t('e.g. nvidia/glm-5.3-flash-nvfp4, deepseek-chat, llama-3.3-70b-versatile'),
+      },
+    }),
+    [t]
+  );
+
   const providerOptions = useMemo(() => {
     return [
-      { value: 'default', label: 'Default (ค่าเริ่มต้น)' },
+      { value: 'default', label: t('Default (System Default)') },
       { value: 'gemini', label: 'Google Gemini API' },
       { value: 'claude', label: 'Anthropic Claude API' },
       { value: 'openai', label: 'OpenAI API (GPT-4o / o3-mini)' },
       {
         value: 'custom',
-        label: 'Custom / เจ้าอื่นๆ (TokenMe, OpenRouter, Groq, DeepSeek, Ollama)',
+        label: t('Custom / Other Providers (TokenMe, OpenRouter, Groq, DeepSeek, Ollama)'),
       },
     ];
-  }, []);
+  }, [t]);
 
-  const [messages, setMessages] = useState([
+  const [messages, setMessages] = useState(() => [
     {
       role: 'assistant',
-      text: 'สวัสดีครับ! ผมคือ MeowSprint AI Assistant รองรับทั้ง Gemini, Claude, OpenAI และ Custom Provider (เช่น TokenMe, OpenRouter, Groq, DeepSeek, Ollama) คุณสามารถตั้งค่า API Token เพื่อช่วยวิเคราะห์ภาพรวม Sprint, สรุปภาระงานของแต่ละคน, หรือหาการ์ดที่ติดปัญหาได้ทันทีครับ',
+      isWelcome: true,
+      text: t('ai.welcomeMessage'),
     },
   ]);
+
+  useEffect(() => {
+    setMessages((prev) => {
+      if (
+        prev.length === 1 &&
+        prev[0]?.role === 'assistant' &&
+        prev[0]?.isWelcome
+      ) {
+        const nextWelcome = t('ai.welcomeMessage');
+        if (prev[0].text === nextWelcome) return prev;
+        return [{ ...prev[0], text: nextWelcome }];
+      }
+      return prev;
+    });
+  }, [lang, t]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState('');
@@ -974,6 +1020,8 @@ export default function AIChatBot({
       // ignore
     }
     setHasConsented(true);
+    onConsentChange?.(true);
+    onPrivacyConsentChange?.(true);
   };
 
   const handleDeclineConsent = () => {
@@ -983,6 +1031,8 @@ export default function AIChatBot({
       // ignore
     }
     setHasConsented(false);
+    onConsentChange?.(false);
+    onPrivacyConsentChange?.(false);
     setIsOpen(false);
   };
 
@@ -1043,7 +1093,7 @@ export default function AIChatBot({
       .filter(Boolean)
       .map(
         (it) =>
-          `- ${it.name} (${it.startDate ? it.startDate.slice(0, 10) : ''} ถึง ${it.finishDate ? it.finishDate.slice(0, 10) : ''}) [${it.timeframe || 'sprint'}] Path: ${it.path}`
+          `- ${it.name} (${it.startDate ? it.startDate.slice(0, 10) : ''} to ${it.finishDate ? it.finishDate.slice(0, 10) : ''}) [${it.timeframe || 'sprint'}] Path: ${it.path}`
       )
       .join('\n');
 
@@ -1064,7 +1114,7 @@ export default function AIChatBot({
     const assigneeLines = (analytics?.assignees || [])
       .map(
         (m) =>
-          `- ${m.name}: ทั้งหมด ${m.total} ใบ (เสร็จ ${m.done}, กำลังทำ ${m.active}, รอทำ ${m.todo}), Planned ${formatNumber(m.plannedEffort)}h, Actual ${formatNumber(m.actualEffort)}h`
+          `- ${m.name}: Total ${m.total} cards (Done ${m.done}, Active ${m.active}, To Do ${m.todo}), Planned ${formatNumber(m.plannedEffort)}h, Actual ${formatNumber(m.actualEffort)}h`
       )
       .join('\n');
 
@@ -1076,7 +1126,7 @@ export default function AIChatBot({
         const totalHours = Array.isArray(cap.activities)
           ? cap.activities.reduce((acc, a) => acc + (a.capacityPerDay || 0), 0)
           : cap.capacityPerDay || 0;
-        return `- ${memberName}: ${totalHours}h/วัน (วันหยุดลาในรอบนี้ ${daysOff} วัน)`;
+        return `- ${memberName}: ${totalHours}h/day (${daysOff} day(s) off in this sprint)`;
       })
       .join('\n');
 
@@ -1112,8 +1162,8 @@ export default function AIChatBot({
           0
         );
         const isCur =
-          grp.name === iterationName ? ' [★ Sprint ปัจจุบันที่เลือกดู]' : '';
-        return `- ${grp.name}${isCur}: รวม ${total} ใบ (เสร็จ ${done}, กำลังทำ ${active}, รอทำ ${todo}) · แผนรวม ${formatNumber(planned)}h / ทำจริง ${formatNumber(actual)}h`;
+          grp.name === iterationName ? ' [★ Current Selected Sprint]' : '';
+        return `- ${grp.name}${isCur}: Total ${total} cards (Done ${done}, Active ${active}, To Do ${todo}) · Planned ${formatNumber(planned)}h / Actual ${formatNumber(actual)}h`;
       })
       .join('\n');
 
@@ -1259,7 +1309,7 @@ export default function AIChatBot({
       const iterShort = c.iterationPath ? c.iterationPath.split('\\').pop() : iterationName;
       const typeMeta = getWorkItemTypeMeta(c.type);
       const owner = c.assignedTo?.name || 'Unassigned';
-      const line = `- #${c.id} [${typeMeta.label || c.type}] ${c.title} | ผู้ทำ: ${owner} | สถานะ: ${c.state} (${formatNumber(c.plannedEffort || 0)}h/${formatNumber(c.actualEffort || 0)}h)`;
+      const line = `- #${c.id} [${typeMeta.label || c.type}] ${c.title} | Assignee: ${owner} | State: ${c.state} (${formatNumber(c.plannedEffort || 0)}h/${formatNumber(c.actualEffort || 0)}h)`;
       if (rosterCardCount > 0 && rosterChars + line.length > MAX_ROSTER_CHARS) {
         break;
       }
@@ -1273,41 +1323,41 @@ export default function AIChatBot({
 
     const rosterSections = [];
     for (const [sName, lines] of rosterBySprint.entries()) {
-      const isCur = sName === iterationName ? ' ★ (Sprint ปัจจุบัน)' : '';
-      rosterSections.push(`#### ${sName}${isCur} (${lines.length} ใบ)\n${lines.join('\n')}`);
+      const isCur = sName === iterationName ? ' ★ (Current Sprint)' : '';
+      rosterSections.push(`#### ${sName}${isCur} (${lines.length} cards)\n${lines.join('\n')}`);
     }
     if (rosterCardCount < scopedCards.length) {
       rosterSections.push(
-        `... (แสดงรายชื่อการ์ด ${rosterCardCount} จาก ${scopedCards.length} ใบในช่วง ±5 Sprint)`
+        `... (showing ${rosterCardCount} of ${scopedCards.length} cards within ±5 sprints)`
       );
     }
 
     const cardDetailBlocks = [
       currentDetailBlocks.join('\n\n'),
       rosterSections.length > 0
-        ? `=== รายชื่อการ์ด ชื่อการ์ด และผู้รับผิดชอบในช่วง ±5 Sprint (${rosterCardCount} ใบ) ===\n\n${rosterSections.join('\n\n')}`
+        ? `=== Card Roster, Titles & Assignees within ±5 Sprints (${rosterCardCount} cards) ===\n\n${rosterSections.join('\n\n')}`
         : '',
     ]
       .filter(Boolean)
       .join('\n\n');
 
     const overviewLines = [
-      `=== ข้อมูลภาพรวม Workspace & โปรเจกต์ ===`,
+      `=== Workspace & Project Overview ===`,
       `Project: ${project}`,
-      `ทุกทีมในโปรเจกต์: ${allTeamNames}`,
-      `ทีมที่เลือกดูขณะนี้: ${teamStr}`,
-      `Sprint ที่เลือกดูขณะนี้: ${iterationName} (${currentItems.length} cards)`,
-      `รายการ Sprint/Iterations ทั้งหมดในโปรเจกต์:\n${allIterSummaries || 'ไม่มีข้อมูล Iterations เพิ่มเติม'}`,
-      `=== สรุปผลงานและสถานะของทุก Sprint ในโปรเจกต์ (ทั้งเก่า ปัจจุบัน และอนาคต) ===\n${allSprintBreakdownLines || 'ไม่มีข้อมูลสรุปราย Sprint'}`,
-      `=== สรุป Sprint ปัจจุบัน (${iterationName}) ===`,
+      `All Teams in Project: ${allTeamNames}`,
+      `Currently Selected Teams: ${teamStr}`,
+      `Currently Selected Sprint: ${iterationName} (${currentItems.length} cards)`,
+      `All Sprints/Iterations in Project:\n${allIterSummaries || 'No additional iterations available'}`,
+      `=== Cross-Sprint Summary (Past, Current, and Future) ===\n${allSprintBreakdownLines || 'No sprint breakdown available'}`,
+      `=== Current Sprint Summary (${iterationName}) ===`,
       `Total Cards: ${analytics?.total || currentItems.length} (Done: ${analytics?.doneCount || 0} [${analytics?.completionRate || 0}%], Active: ${analytics?.activeCount || 0}, To Do: ${analytics?.todoCount || 0})`,
       `Effort: Planned ${formatNumber(analytics?.plannedEffort || 0)}h, Actual ${formatNumber(analytics?.actualEffort || 0)}h, Remaining ${formatNumber(analytics?.remainingWork || 0)}h`,
-      `Overdue Cards (ล่าช้า): ${overdueItems.length} ใบ (${overdueItems.map(o => `#${o.id}`).join(', ')})`,
-      `Review Cards (รอรีวิว/รอเปิด PR): ${reviewItems.length} ใบ (${reviewItems.map(r => `#${r.id}`).join(', ')})`,
-      `Incomplete Task/Bug Cards (ข้อมูลไม่ครบ): ${incompleteItems.length} ใบ`,
-      `=== ภาระงานสมาชิกในทีม (Team Workload) ===\n${assigneeLines || 'ไม่มีข้อมูลสมาชิก'}`,
-      `=== ข้อมูล Capacity และวันหยุดของสมาชิก (Capacities & Days Off) ===\n${capacityLines || 'ไม่มีข้อมูล Capacity'}`,
-      `=== Pull Requests ที่เปิดอยู่ (${pullRequests.length} รายการ) ===\n${
+      `Overdue Cards: ${overdueItems.length} (${overdueItems.map(o => `#${o.id}`).join(', ')})`,
+      `Review Cards (Code/QA Review): ${reviewItems.length} (${reviewItems.map(r => `#${r.id}`).join(', ')})`,
+      `Incomplete Task/Bug Cards (missing fields): ${incompleteItems.length}`,
+      `=== Team Workload ===\n${assigneeLines || 'No member data available'}`,
+      `=== Capacities & Days Off ===\n${capacityLines || 'No capacity data available'}`,
+      `=== Open Pull Requests (${pullRequests.length}) ===\n${
         pullRequests.length > 0
           ? pullRequests
               .slice(0, 20)
@@ -1322,21 +1372,21 @@ export default function AIChatBot({
                 const linked =
                   linkedIds.length > 0
                     ? linkedIds.map((wid) => `#${wid}`).join(', ')
-                    : 'ไม่ได้ผูกการ์ด';
+                    : 'No linked card';
                 const desc = pr.description
                   ? ` — ${String(pr.description).replace(/\s+/g, ' ').slice(0, 140)}`
                   : '';
-                return `- PR #${prId} [${repo}] "${pr.title}" (${pr.sourceBranch} → ${pr.targetBranch}) โดย ${pr.createdBy?.name || 'Unknown'} | การ์ด: ${linked}${desc}`;
+                return `- PR #${prId} [${repo}] "${pr.title}" (${pr.sourceBranch} → ${pr.targetBranch}) by ${pr.createdBy?.name || 'Unknown'} | Cards: ${linked}${desc}`;
               })
               .join('\n')
-          : 'ไม่มีข้อมูล Pull Requests ที่เปิดอยู่'
+          : 'No open Pull Requests'
       }`,
     ];
 
     const compactOverviewContext = overviewLines.join('\n\n');
     const sprintContextText = [
       ...overviewLines,
-      `=== รายละเอียดการ์ดและ Work Items ทั้งหมด (${combinedItems.length} ใบ พร้อม Description, AC, Hierarchy, Effort, Dates) ===\n\n${cardDetailBlocks || 'ไม่มีการ์ด'}`,
+      `=== Detailed Work Items (${combinedItems.length} cards with Description, AC, Hierarchy, Effort, Dates) ===\n\n${cardDetailBlocks || 'No cards'}`,
     ].join('\n\n');
 
     return { sprintContextText, compactOverviewContext, combinedItems };
@@ -1371,7 +1421,7 @@ export default function AIChatBot({
 
     if (!isConfigured) {
       setShowKeyConfig(true);
-      return 'กรุณาตั้งค่า API Token ที่ปุ่ม "ตั้งค่า AI" ด้านบนก่อนเริ่มถาม-ตอบครับ';
+      return t('Please configure your API Token in "AI Settings" above before chatting.');
     }
 
     const recentHistory = messages
@@ -1413,7 +1463,9 @@ export default function AIChatBot({
           }
           if (isDefault) {
             throw new Error(
-              `ไม่สามารถเรียก AI ค่าเริ่มต้นของระบบได้ (HTTP ${proxyRes.status})`
+              t('Unable to reach the system default AI (HTTP {{status}})', {
+                status: proxyRes.status,
+              })
             );
           }
         } catch (proxyErr) {
@@ -1464,7 +1516,7 @@ export default function AIChatBot({
           );
         }
         return (
-          data.content?.[0]?.text || 'ไม่สามารถประมวลผลคำตอบจาก Claude ได้'
+          data.content?.[0]?.text || t('Unable to parse response from Claude')
         );
       }
 
@@ -1493,7 +1545,7 @@ export default function AIChatBot({
               })),
               {
                 role: 'user',
-                content: `${systemInstruction}\n\n---\nคำถามจากผู้ใช้: ${promptText}`,
+                content: `${systemInstruction}\n\n---\nUser question: ${promptText}`,
               },
             ]
           : [
@@ -1523,20 +1575,20 @@ export default function AIChatBot({
         }
         return (
           data.choices?.[0]?.message?.content ||
-          'ไม่สามารถประมวลผลคำตอบจากผู้ให้บริการ AI ได้'
+          t('Unable to parse response from the AI provider')
         );
       }
 
       // Google Gemini API direct
       if (isDefault || provider !== 'gemini') {
         throw new Error(
-          'ไม่สามารถเชื่อมต่อ AI Proxy ของระบบได้ กรุณาตรวจสอบเซิร์ฟเวอร์หรือตั้งค่า API Token ด้วยตนเอง'
+          t('Unable to connect to the system AI Proxy. Please check your server or configure your own API Token.')
         );
       }
       const geminiKey = browserKey || cleanKey;
       if (!geminiKey) {
         throw new Error(
-          'ไม่พบ API Key สำหรับ Google Gemini กรุณากรอก API Token ในตั้งค่า AI'
+          t('Google Gemini API Key not found. Please enter your API Token in AI Settings.')
         );
       }
       const geminiModel = activeModel || 'gemini-2.0-flash';
@@ -1594,19 +1646,19 @@ export default function AIChatBot({
       }
       return (
         data.candidates?.[0]?.content?.parts?.[0]?.text ||
-        'ไม่สามารถประมวลผลคำตอบจาก Gemini ได้'
+        t('Unable to parse response from Gemini')
       );
     };
 
-    const fullSystemInstruction = `คุณคือผู้ช่วย AI อัจฉริยะประจำระบบ MeowSprint มีข้อมูลโปรเจกต์และ Work Items ครบถ้วนระดับลึก (รวมถึงรายละเอียด Description, Acceptance Criteria, ลำดับชั้น PBI และ Child Tasks, สถานะ PR, วันที่เริ่ม-ส่งมอบ, ชั่วโมงงาน และข้อมูลข้าม Sprint ทุกทีม)
+    const fullSystemInstruction = `You are Meow AI, an intelligent Agile Sprint Assistant for MeowSprint with comprehensive project and Work Item data (including Descriptions, Acceptance Criteria, PBI & Child Task hierarchy, Pull Request status, start/due dates, effort hours, and cross-sprint data across all teams).
 
-แนวทางในการตอบคำถาม:
-1. ตอบคำถาม วิเคราะห์ วางแผน สรุปสถานะ และให้คำแนะนำเกี่ยวกับงานในโปรเจกต์ได้อย่างแม่นยำและครบถ้วน
-2. เมื่อผู้ใช้ถามถึงรายละเอียดการ์ด, เงื่อนไขการตรวจรับ (Acceptance Criteria), สิ่งที่ต้องทำ หรือคำอธิบายงาน (Description) ให้อธิบายเนื้อหาอย่างละเอียด ชัดเจน ตรงประเด็น
-3. เมื่อพูดถึงหรืออ้างอิงการ์ด ให้เขียน #<id> เสมอ เช่น #12345 เพื่อให้ผู้ใช้สามารถคลิกดูรายละเอียดการ์ดได้ทันที
-4. ตอบเป็นภาษาไทยที่สุภาพ เป็นมืออาชีพ กระชับ ชัดเจน จัดรูปแบบด้วยหัวข้อและข้อความ Markdown ให้อ่านง่าย
+Guidelines:
+1. Answer questions, analyze workloads, summarize status, and provide accurate, actionable recommendations about project work.
+2. When asked about card details, Acceptance Criteria, action items, or Descriptions, explain the content thoroughly, clearly, and concisely.
+3. Whenever referencing a card or work item, always format its ID as #<id> (e.g. #12345) so the user can click to inspect it directly.
+4. Always respond in ${aiLanguageName} (unless the user explicitly writes in another language). Be polite, professional, concise, and format with clear Markdown headings and lists.
 
-ข้อมูลโปรเจกต์และ Work Items ทั้งหมด:
+Complete Project & Work Items Data:
 
 ${sprintContextText}`;
 
@@ -1628,27 +1680,29 @@ ${sprintContextText}`;
 
     // If this model previously failed tool-calling, skip straight to full context mode
     if (toolFallbackCacheRef.current.has(modelCacheKey)) {
-      setLoadingStatus(`กำลังประมวลผลบน ${providerBadgeName}...`);
+      setLoadingStatus(
+        t('Processing on {{provider}}...', { provider: providerBadgeName })
+      );
       return await callAiTransport(fullSystemInstruction, recentHistory, userPrompt);
     }
 
-    const toolSystemInstruction = `คุณคือผู้ช่วย AI อัจฉริยะประจำระบบ MeowSprint
+    const toolSystemInstruction = `You are Meow AI, an intelligent Agile Sprint Assistant for MeowSprint.
 
-คุณมีเครื่องมือ (Tools) สำหรับค้นหาข้อมูลการ์ดและผู้รับผิดชอบจากโปรเจกต์ (หากข้อมูลภาพรวมด้านล่างเพียงพอแล้ว ให้ตอบผู้ใช้เป็นภาษาไทยทันทีโดยไม่ต้องเรียก Tool):
-1. "get_sprint_cards": ดูรายชื่อการ์ด ชื่อการ์ด และผู้ทำใน Sprint ที่ระบุ -> args: {"sprint": "ชื่อ Sprint", "state": "(optional)", "type": "(optional)", "assignee": "(optional)"}
-2. "search_cards": ค้นหาการ์ดจากคำค้น ID, ชื่อการ์ด, Description หรือชื่อคนทำ -> args: {"query": "คำค้น", "sprint": "(optional)", "assignee": "(optional)", "state": "(optional)"}
-3. "get_card_detail": ดูรายละเอียดเชิงลึก (Description, Acceptance Criteria, Effort, Parent, Pull Requests ที่ผูกอยู่) ของการ์ด 1 ใบ -> args: {"id": 12345}
-4. "get_member_workload": ดูภาระงานและรายการการ์ดของสมาชิก -> args: {"name": "ชื่อสมาชิก", "sprint": "(optional)"}
-5. "get_pull_requests": ดูรายการ Pull Requests ที่เปิดอยู่ ว่าการ์ดไหนเปิด PR แล้ว PR เกี่ยวกับอะไร ใครสร้าง อยู่ repo/branch ไหน -> args: {"cardId": "(optional)", "author": "(optional)", "repo": "(optional)", "query": "(optional)"}
+You have Tools to query card and assignee details from the project (if the overview below is already sufficient, answer the user directly without calling a Tool):
+1. "get_sprint_cards": List cards, titles, and assignees in a specific Sprint -> args: {"sprint": "Sprint name", "state": "(optional)", "type": "(optional)", "assignee": "(optional)"}
+2. "search_cards": Search cards by ID, title, description, tags, or assignee -> args: {"query": "search term", "sprint": "(optional)", "assignee": "(optional)", "state": "(optional)"}
+3. "get_card_detail": Get deep details (Description, Acceptance Criteria, Effort, Parent, linked Pull Requests) for a single card -> args: {"id": 12345}
+4. "get_member_workload": Get workload, capacity, and assigned cards for a team member -> args: {"name": "member name", "sprint": "(optional)"}
+5. "get_pull_requests": List open Pull Requests, linked cards, authors, repos, and branches -> args: {"cardId": "(optional)", "author": "(optional)", "repo": "(optional)", "query": "(optional)"}
 
-วิธีเรียกใช้ Tool:
-หากต้องการข้อมูลเพิ่มเติม ให้ตอบเป็น JSON บรรทัดเดียวเท่านั้น (ห้ามอธิบายเพิ่ม):
-{"tool": "ชื่อ_tool", "args": {...}}
+How to call a Tool:
+If you need more data, respond with ONLY a single-line JSON object (no extra text):
+{"tool": "tool_name", "args": {...}}
 
-แนวทางตอบคำถามสุดท้าย:
-- เมื่อได้ข้อมูลครบแล้ว ให้ตอบเป็นภาษาไทยที่สุภาพ กระชับ จัดรูปแบบ Markdown อ่านง่าย และเขียน #<id> เสมอเมื่ออ้างอิงการ์ด
+Final answer guidelines:
+- Always respond in ${aiLanguageName} (unless the user explicitly writes in another language). Be polite, concise, use readable Markdown formatting, and always format card references as #<id>.
 
-ข้อมูลภาพรวมโปรเจกต์ (Overview):
+Project Overview:
 
 ${compactOverviewContext}`;
 
@@ -1659,8 +1713,8 @@ ${compactOverviewContext}`;
     for (let step = 0; step < MAX_TOOL_STEPS; step++) {
       setLoadingStatus(
         step === 0
-          ? `กำลังประมวลผลบน ${providerBadgeName}...`
-          : 'กำลังสรุปคำตอบ...'
+          ? t('Processing on {{provider}}...', { provider: providerBadgeName })
+          : t('Summarizing response...')
       );
       const reply = await callAiTransport(
         toolSystemInstruction,
@@ -1674,7 +1728,7 @@ ${compactOverviewContext}`;
       }
 
       if (parsed.status === 'valid') {
-        setLoadingStatus('กำลังค้นข้อมูล...');
+        setLoadingStatus(t('Searching sprint data...'));
         const toolResult = executeAiTool(parsed.tool, parsed.args, {
           combinedItems,
           allIterations,
@@ -1684,19 +1738,19 @@ ${compactOverviewContext}`;
         });
         toolScratchpad.push({ role: 'user', text: currentPrompt });
         toolScratchpad.push({ role: 'assistant', text: reply });
-        currentPrompt = `[ผลลัพธ์จาก Tool "${parsed.tool}"]\n${toolResult}\n\nกรุณาสรุปคำตอบให้ผู้ใช้เป็นภาษาไทย (หากจำเป็นต้องค้นหาเพิ่ม สามารถเรียก Tool อีกครั้งได้ หรือตอบคำถามทันที)`;
+        currentPrompt = `[Tool Result from "${parsed.tool}"]\n${toolResult}\n\nPlease summarize the answer for the user in ${aiLanguageName} (unless the user explicitly wrote in another language). You may call another Tool if needed, or respond directly.`;
         continue;
       }
 
       // Malformed JSON or unknown tool: remember fallback for this model & use full context seamlessly
       rememberToolFallback();
-      setLoadingStatus('กำลังค้นข้อมูลเพิ่มเติม...');
+      setLoadingStatus(t('Gathering additional data...'));
       return await callAiTransport(fullSystemInstruction, recentHistory, userPrompt);
     }
 
     // Exceeded max tool steps without final text answer: fall back to full context
     rememberToolFallback();
-    setLoadingStatus('กำลังสรุปข้อมูลจากบริบททั้งหมด...');
+    setLoadingStatus(t('Summarizing from full context...'));
     return await callAiTransport(fullSystemInstruction, recentHistory, userPrompt);
   };
 
@@ -1717,7 +1771,7 @@ ${compactOverviewContext}`;
         {
           role: 'assistant',
           isError: true,
-          text: `เกิดข้อผิดพลาดในการเรียก AI: ${err.message}`,
+          text: t('AI request failed: {{message}}', { message: err.message }),
         },
       ]);
     } finally {
@@ -1744,7 +1798,7 @@ ${compactOverviewContext}`;
         {
           role: 'assistant',
           isError: true,
-          text: `เกิดข้อผิดพลาดในการเรียก AI: ${err.message}`,
+          text: t('AI request failed: {{message}}', { message: err.message }),
         },
       ]);
     } finally {
@@ -1769,11 +1823,11 @@ ${compactOverviewContext}`;
       <button
         type="button"
         onClick={() => setIsOpen((v) => !v)}
-        title="MeowSprint AI Chatbot (ถาม-ตอบข้อมูล Sprint ด้วย AI)"
+        title={t('MeowSprint AI Chatbot (Ask AI about your sprint)')}
         className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 h-11 sm:h-12 px-4 rounded-pill bg-primary text-on-primary hover:bg-ink/90 shadow-level-4 border border-white/10 inline-flex items-center gap-2 transition-all hover:scale-105 active:scale-95 print:hidden group"
       >
         <Sparkles className="w-4 h-4 text-cyan shrink-0 transition-transform group-hover:rotate-12" />
-        <span className="text-caption-mono font-semibold">AI Chat</span>
+        <span className="text-caption-mono font-semibold">{t('AI Chat')}</span>
       </button>
 
       {/* AI Chat Drawer / Window with Pop Animation */}
@@ -1785,14 +1839,14 @@ ${compactOverviewContext}`;
               <Bot className="w-5 h-5 text-cyan shrink-0" />
               <div className="min-w-0">
                 <div className="text-body-sm-strong truncate">
-                  MeowSprint AI Assistant
+                  {t('MeowSprint AI Assistant')}
                 </div>
                 <div className="text-[11px] font-mono text-mute truncate">
                   {!hasConsented
-                    ? 'รอการยืนยันความเป็นส่วนตัวก่อนเริ่มใช้งาน'
+                    ? t('Awaiting privacy consent to get started')
                     : isConfigured
-                    ? `พร้อมใช้งาน · ${providerBadgeName}`
-                    : 'ยังไม่ได้ตั้งค่า API Token'}
+                    ? t('Ready · {{provider}}', { provider: providerBadgeName })
+                    : t('API Token not configured')}
                 </div>
               </div>
             </div>
@@ -1805,7 +1859,7 @@ ${compactOverviewContext}`;
                   className="h-7 px-2.5 rounded-sm bg-white/10 hover:bg-white/20 text-on-primary text-caption-mono inline-flex items-center gap-1"
                 >
                   <Settings2 className="w-3.5 h-3.5 text-cyan" />
-                  <span>ตั้งค่า AI</span>
+                  <span>{t('AI Settings')}</span>
                 </button>
               )}
               <button
@@ -1825,10 +1879,10 @@ ${compactOverviewContext}`;
                 <ShieldCheck className="w-5 h-5 text-link shrink-0 mt-0.5" />
                 <div>
                   <div className="font-semibold text-ink">
-                    ข้อตกลงความเป็นส่วนตัวและการประมวลผลข้อมูล (Local & Direct AI Processing)
+                    {t('Privacy & Data Processing Agreement (Local & Direct AI Processing)')}
                   </div>
                   <p className="text-caption text-body mt-1 leading-relaxed">
-                    ก่อนเริ่มใช้งานผู้ช่วย AI กรุณาตรวจสอบและยืนยันหลักการทำงานของระบบดังนี้:
+                    {t('Before using the AI assistant, please review and confirm how your data is handled:')}
                   </p>
                 </div>
               </div>
@@ -1837,19 +1891,19 @@ ${compactOverviewContext}`;
                 <li className="flex items-start gap-2">
                   <span className="w-1.5 h-1.5 rounded-full bg-success mt-1.5 shrink-0" />
                   <span>
-                    <strong className="text-ink">ไม่มีการเก็บข้อมูลลง Database:</strong>{' '}
-                    ข้อมูลการ์ดงานใน Sprint และ API Token ของคุณจะถูกเก็บและทำงานแบบ{' '}
-                    <strong className="text-ink">Local บนเบราว์เซอร์ของคุณทั้งหมด</strong>{' '}
-                    ไม่มีการบันทึกเข้าสู่ฐานข้อมูลกลางของระบบ MeowSprint
+                    <strong className="text-ink">{t('No database storage:')}</strong>{' '}
+                    {t('Your sprint cards and API Token are stored and processed')}{' '}
+                    <strong className="text-ink">{t('locally in your browser')}</strong>{' '}
+                    {t('and are never saved to any central MeowSprint database.')}
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <span className="w-1.5 h-1.5 rounded-full bg-warning mt-1.5 shrink-0" />
                   <span>
                     <strong className="text-ink">
-                      ประมวลผลบน Platform ที่คุณเลือกโดยตรง:
+                      {t('Direct processing on your chosen platform:')}
                     </strong>{' '}
-                    เมื่อคุณกดส่งคำถาม ข้อมูลสรุปใน Sprint จะถูกส่งไปประมวลผลยังแพลตฟอร์ม AI ที่คุณเลือกและตั้งค่าไว้เท่านั้น (เช่น Gemini, Claude, OpenAI, TokenMe หรือ Custom Provider ของคุณ)
+                    {t('When you send a question, sprint summary data is sent only to the AI provider you selected and configured (e.g. Gemini, Claude, OpenAI, TokenMe, or your Custom Provider).')}
                   </span>
                 </li>
               </ul>
@@ -1861,14 +1915,14 @@ ${compactOverviewContext}`;
                   className="flex-1 h-9 px-4 rounded-sm bg-primary text-on-primary hover:bg-ink/90 text-caption-mono font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <CheckCircle2 className="w-4 h-4 text-cyan" />
-                  <span>ยืนยันและเริ่มใช้งาน</span>
+                  <span>{t('Accept & Start')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleDeclineConsent}
                   className="h-9 px-4 rounded-sm bg-canvas-soft hover:bg-error-soft text-body hover:text-error-deep border border-hairline text-caption-mono font-medium inline-flex items-center justify-center transition-colors"
                 >
-                  ปฏิเสธ
+                  {t('Decline')}
                 </button>
               </div>
             </div>
@@ -1883,15 +1937,15 @@ ${compactOverviewContext}`;
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono uppercase text-ink font-semibold flex items-center gap-1.5">
                       <KeyRound className="w-3.5 h-3.5 text-link" />
-                      ผู้ให้บริการ AI (Provider)
+                      {t('AI Provider')}
                     </span>
                     <button
                       type="button"
                       onClick={handleDeclineConsent}
                       className="text-[11px] font-mono text-mute hover:text-error-deep underline"
-                      title="ถอนคำยินยอมและปิดใช้งาน AI"
+                      title={t('Revoke consent and disable AI')}
                     >
-                      ถอนคำยินยอม
+                      {t('Revoke consent')}
                     </button>
                   </div>
 
@@ -1909,18 +1963,20 @@ ${compactOverviewContext}`;
                     <div className="p-3 rounded-sm bg-canvas border border-hairline space-y-1.5">
                       <div className="flex items-center gap-1.5 text-caption font-semibold text-ink">
                         <Sparkles className="w-3.5 h-3.5 text-cyan" />
-                        <span>ใช้งานผู้ช่วย AI ค่าเริ่มต้น (Default)</span>
+                        <span>{t('Using System Default AI')}</span>
                       </div>
                       <p className="text-[11px] text-body leading-relaxed">
-                        เปิดใช้งานโมเดลเริ่มต้นของระบบ พร้อมตอบคำถามทันทีโดยไม่ต้องกำหนดค่าหรือกรอก Token เพิ่มเติม
+                        {t('Uses the built-in default model. Ready to answer right away with no extra setup or API Token required.')}
                         {serverAiConfig?.defaultModel ? (
                           <span className="block font-mono text-[10px] text-mute mt-1">
-                            โมเดลปัจจุบัน: {serverAiConfig.defaultModel}
+                            {t('Current model: {{model}}', {
+                              model: serverAiConfig.defaultModel,
+                            })}
                           </span>
                         ) : null}
                       </p>
                       <div className="text-[10px] text-mute font-mono pt-1 border-t border-hairline/60">
-                        * สามารถเปลี่ยนหัวข้อด้านบนหากต้องการใช้ API Key หรือผู้ให้บริการรายอื่น (เช่น Gemini, OpenAI, Claude, Custom)
+                        {t('* Switch the provider above to use your own API Key or another provider (e.g. Gemini, OpenAI, Claude, Custom).')}
                       </div>
                     </div>
                   ) : (
@@ -1929,7 +1985,7 @@ ${compactOverviewContext}`;
                       {provider === 'custom' && (
                         <div className="space-y-1">
                           <div className="text-[10px] font-mono text-mute">
-                            เลือกตั้งค่าด่วนสำหรับผู้ให้บริการรายย่อย / Local:
+                            {t('Quick presets for third-party / local providers:')}
                           </div>
                           <div className="flex flex-wrap gap-1">
                             {CUSTOM_QUICK_PRESETS.map((preset) => (
@@ -1953,7 +2009,7 @@ ${compactOverviewContext}`;
                       {provider === 'custom' && (
                         <div>
                           <label className="block text-[10px] font-mono text-mute mb-1">
-                            API Endpoint URL (OpenAI-Compatible Chat Completions)
+                            {t('API Endpoint URL (OpenAI-Compatible Chat Completions)')}
                           </label>
                           <input
                             type="text"
@@ -1968,14 +2024,14 @@ ${compactOverviewContext}`;
                       {/* Model Name Input */}
                       <div>
                         <label className="block text-[10px] font-mono text-mute mb-1">
-                          ชื่อโมเดล (Model ID) —{' '}
-                          <span>{PROVIDER_PRESETS[provider]?.modelHint}</span>
+                          {t('Model ID')} —{' '}
+                          <span>{providerPresets[provider]?.modelHint}</span>
                         </label>
                         <input
                           type="text"
                           value={customModel}
                           onChange={(e) => setCustomModel(e.target.value)}
-                          placeholder={PROVIDER_PRESETS[provider]?.defaultModel}
+                          placeholder={providerPresets[provider]?.defaultModel}
                           className="w-full h-8 px-2.5 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none font-mono text-caption"
                         />
                       </div>
@@ -1983,14 +2039,14 @@ ${compactOverviewContext}`;
                       {/* API Token Input */}
                       <div>
                         <label className="block text-[10px] font-mono text-mute mb-1">
-                          API Token (เก็บในเบราว์เซอร์ของคุณเท่านั้น)
+                          {t('API Token (stored locally in your browser only)')}
                         </label>
                         <div className="relative">
                           <input
                             type={showKey ? 'text' : 'password'}
                             value={apiKey}
                             onChange={(e) => setApiKey(e.target.value)}
-                            placeholder={PROVIDER_PRESETS[provider]?.keyPlaceholder}
+                            placeholder={providerPresets[provider]?.keyPlaceholder}
                             className="w-full h-8 pl-2.5 pr-9 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none font-mono text-caption"
                           />
                           <button
@@ -2015,7 +2071,11 @@ ${compactOverviewContext}`;
                       className="h-7 px-3 rounded-sm bg-primary text-on-primary font-mono text-[11px] inline-flex items-center gap-1"
                     >
                       <CheckCircle2 className="w-3 h-3 text-cyan" />
-                      <span>{provider === 'default' ? 'ยืนยันการเลือก' : 'บันทึกการตั้งค่า'}</span>
+                      <span>
+                        {provider === 'default'
+                          ? t('Confirm Selection')
+                          : t('Save Settings')}
+                      </span>
                     </button>
                     {provider !== 'default' && apiKey && (
                       <button
@@ -2027,7 +2087,7 @@ ${compactOverviewContext}`;
                         className="text-error-deep hover:underline font-mono text-[11px] inline-flex items-center gap-1"
                       >
                         <Trash2 className="w-3 h-3" />
-                        <span>ลบ Token</span>
+                        <span>{t('Clear Token')}</span>
                       </button>
                     )}
                   </div>
@@ -2037,10 +2097,10 @@ ${compactOverviewContext}`;
               {/* Quick Prompt Suggestions */}
               <div className="px-3 py-2 bg-canvas-soft/60 border-b border-hairline flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 {[
-                  'สรุปภาพรวม Sprint นี้',
-                  'ใครยังรับงานเพิ่มได้บ้าง?',
-                  'การ์ดไหนติด Review หรือล่าช้า?',
-                  'การ์ดไหนข้อมูลยังไม่ครบ?',
+                  t('Summarize this Sprint'),
+                  t('Who still has available capacity?'),
+                  t('Which cards are in Review or overdue?'),
+                  t('Which cards have missing fields?'),
                 ].map((q) => (
                   <button
                     key={q}
@@ -2070,8 +2130,8 @@ ${compactOverviewContext}`;
                           type="button"
                           onClick={() => handleRetry(idx)}
                           disabled={loading}
-                          title="ส่งข้อความนี้ใหม่อีกครั้ง (Retry)"
-                          aria-label="Retry"
+                          title={t('Retry sending this message')}
+                          aria-label={t('Retry')}
                           className="p-1.5 rounded-full bg-error-soft text-error-deep border border-error/30 hover:bg-error/15 transition-colors shrink-0 disabled:opacity-50"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
@@ -2098,7 +2158,10 @@ ${compactOverviewContext}`;
                 {loading && (
                   <div className="flex justify-start">
                     <div className="bg-canvas-soft border border-hairline rounded-md px-3.5 py-2 text-caption-mono text-mute animate-pulse">
-                      {loadingStatus || `กำลังประมวลผลบน ${providerBadgeName}...`}
+                      {loadingStatus ||
+                        t('Processing on {{provider}}...', {
+                          provider: providerBadgeName,
+                        })}
                     </div>
                   </div>
                 )}
@@ -2117,7 +2180,7 @@ ${compactOverviewContext}`;
                   type="text"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  placeholder="ถาม AI เกี่ยวกับ Sprint นี้..."
+                  placeholder={t('Ask AI about this Sprint...')}
                   className="flex-1 h-9 px-3 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm"
                 />
                 <button

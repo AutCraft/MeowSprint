@@ -3,10 +3,10 @@ import Snowfall from 'react-snowfall';
 
 /**
  * Returns the active seasonal effect based on the current month:
- * - May–Sep (4..8): 'rain' (ฤดูฝน)
- * - Oct–Nov (9..10): 'autumn' (ฤดูใบไม้ร่วง)
- * - Dec–Feb (11, 0, 1): 'winter' (ฤดูหนาว)
- * - Mar–Apr (2..3): null (ฤดูร้อน - ไม่แสดงเอฟเฟกต์)
+ * - May–Sep (4..8): 'rain' (Rainy season)
+ * - Oct–Nov (9..10): 'autumn' (Autumn)
+ * - Dec–Feb (11, 0, 1): 'winter' (Winter)
+ * - Mar–Apr (2..3): null (Summer - no effect)
  */
 export function getCurrentSeason(date = new Date()) {
   const m = date.getMonth();

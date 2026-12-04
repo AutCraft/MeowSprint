@@ -26,6 +26,7 @@ import {
   formatShortDate,
   hasCardPr,
 } from '../utils/workItemHelpers.js';
+import { useI18n } from '../i18n/index.jsx';
 
 export { getWorkItemTypeMeta, normalizeWorkItemType };
 
@@ -60,17 +61,18 @@ export function WorkItemTypeBadge({ type, showFull = false, className = '' }) {
 }
 
 export function DelayBadge({ item }) {
+  const { t } = useI18n();
   const cat = getWorkItemTypeMeta(item?.type).category;
   const isDone = getStateCategory(item?.state) === 'done';
 
   if (cat === 'pbi') {
     return isDone ? (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-soft text-success-deep text-caption-mono font-medium">
-        ✓ เสร็จแล้ว
+        {t('✓ Done')}
       </span>
     ) : (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-canvas-soft text-ink border border-hairline-strong text-caption-mono font-medium">
-        ยังไม่เสร็จ
+        {t('Incomplete')}
       </span>
     );
   }
@@ -79,11 +81,11 @@ export function DelayBadge({ item }) {
   if (cat === 'test') {
     return isDone ? (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-soft text-success-deep text-caption-mono font-medium">
-        ✓ ทดสอบเสร็จแล้ว
+        {t('✓ Test Done')}
       </span>
     ) : (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-soft text-violet-deep text-caption-mono">
-        การ์ดทดสอบ
+        {t('Test Card')}
       </span>
     );
   }
@@ -94,7 +96,7 @@ export function DelayBadge({ item }) {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep border border-warning/40 text-caption-mono font-medium shrink-0">
         <Eye className="w-3 h-3" />
-        {cardHasPr ? 'Review (PR)' : 'Review'}
+        {cardHasPr ? t('Review (PR)') : t('Review')}
       </span>
     );
   }
@@ -105,42 +107,42 @@ export function DelayBadge({ item }) {
   const { delayStatus, delayDays } = item;
   if (!delayStatus || delayStatus === 'no-date') {
     return (
-      <span className="text-caption-mono text-mute">ไม่ระบุ Due Date</span>
+      <span className="text-caption-mono text-mute">{t('No Due Date')}</span>
     );
   }
   if (delayStatus === 'overdue') {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-error-soft text-error-deep border border-error/30 text-caption-mono font-medium">
         <AlertTriangle className="w-3 h-3" />
-        ช้าไป {delayDays} วัน
+        {t('Overdue {{days}}d', { days: delayDays })}
       </span>
     );
   }
   if (delayStatus === 'completed-late') {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep border border-warning/30 text-caption-mono font-medium">
-        เสร็จช้าไป {delayDays} วัน
+        {t('Done {{days}}d late', { days: delayDays })}
       </span>
     );
   }
   if (delayStatus === 'due-today') {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep text-caption-mono font-medium">
-        ครบกำหนดวันนี้
+        {t('Due today')}
       </span>
     );
   }
   if (delayStatus === 'on-track') {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-canvas-soft-2 text-body border border-hairline text-caption-mono">
-        เหลืออีก {Math.abs(delayDays)} วัน
+        {t('{{days}}d left', { days: Math.abs(delayDays) })}
       </span>
     );
   }
   if (delayStatus === 'completed-ontime') {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-soft text-success-deep text-caption-mono">
-        เสร็จทันกำหนด
+        {t('Completed on time')}
       </span>
     );
   }
@@ -161,6 +163,7 @@ export default function TeamScheduleView({
   onSelectAssignee,
   onSelectCard,
 }) {
+  const { t, intlLocale } = useI18n();
   const [expandedMembers, setExpandedMembers] = useState(() => new Set());
   const [expandedPbiGroups, setExpandedPbiGroups] = useState(() => new Set());
   const [expandedExecTasks, setExpandedExecTasks] = useState(() => new Set());
@@ -204,7 +207,7 @@ export default function TeamScheduleView({
       } else {
         next.add(id);
         const allTypes = ['task', 'bug', 'test', 'pbi'];
-        if (allTypes.every((t) => next.has(t))) {
+        if (allTypes.every((typeId) => next.has(typeId))) {
           return new Set(['ALL']);
         }
       }
@@ -261,15 +264,15 @@ export default function TeamScheduleView({
       const holidayName = isTeamHoliday
         ? (typeof customOverride === 'string' && customOverride.trim()
             ? customOverride.trim()
-            : matchedHoliday?.name || 'วันหยุดที่เลือกเพิ่มเติม')
+            : matchedHoliday?.name || t('Custom holiday'))
         : null;
 
       days.push({
         key,
         date: new Date(cursor),
         dayNumber: cursor.getDate(),
-        weekdayShort: cursor.toLocaleDateString('th-TH', { weekday: 'short' }),
-        monthShort: cursor.toLocaleDateString('th-TH', { month: 'short' }),
+        weekdayShort: cursor.toLocaleDateString(intlLocale, { weekday: 'short' }),
+        monthShort: cursor.toLocaleDateString(intlLocale, { month: 'short' }),
         isWeekend,
         defaultIsHoliday,
         defaultHolidayName: matchedHoliday?.name || null,
@@ -282,7 +285,7 @@ export default function TeamScheduleView({
       count++;
     }
     return days;
-  }, [iteration, items, teamDaysOff, customHolidaysMap, todayKey]);
+  }, [iteration, items, teamDaysOff, customHolidaysMap, todayKey, t, intlLocale]);
 
   const holidaysInSprint = useMemo(
     () => sprintDays.filter((d) => !d.isWeekend && d.isTeamHoliday),
@@ -1160,7 +1163,7 @@ export default function TeamScheduleView({
             id: pid || '—',
             title:
               groupId === 'standalone'
-                ? 'การ์ดเดี่ยวที่ไม่ได้ผูกใต้ PBI (Standalone Cards)'
+                ? t('Standalone Cards (No Parent PBI)')
                 : sp.parentTitle || `PBI #${pid}`,
             type: 'Product Backlog Item',
             state: '',
@@ -1357,11 +1360,11 @@ export default function TeamScheduleView({
   };
 
   // UX Status Colors for Schedule Bars:
-  // To Do = สีเทา (bg-hairline-strong)
-  // In Progress = สีฟ้า (bg-link)
-  // Code Review = สีส้ม (bg-warning)
-  // Done = สีเขียว (bg-success)
-  // Overdue = สีแดง (bg-error)
+  // To Do = Gray (bg-hairline-strong)
+  // In Progress = Blue (bg-link)
+  // Code Review = Amber (bg-warning)
+  // Done = Green (bg-success)
+  // Overdue = Red (bg-error)
   const getBarColorForSpan = (spanObj, variant = 'card', isDraggedDay = false) => {
     if (variant === 'pbi') {
       const isAllDone =
@@ -1412,16 +1415,29 @@ export default function TeamScheduleView({
       variant === 'pbi'
         ? `${titlePrefix}${
             spanObj.startKey
-              ? `\nช่วงเวลา PBI: ${dateLabel} (${spanObj.activeDayKeys?.length || 1} วันทำการ)`
+              ? `\n${t('PBI span: {{dates}} ({{days}} working days)', {
+                  dates: dateLabel,
+                  days: spanObj.activeDayKeys?.length || 1,
+                })}`
               : ''
-          }\nสถานะ PBI: ${isAllDone ? 'เสร็จสิ้น (Done)' : 'ยังไม่เสร็จ (Incomplete)'} (เสร็จแล้ว ${spanObj.doneCount || 0}/${spanObj.totalCount || 0} ใบ)`
-        : `${titlePrefix}\nสถานะ: ${spanObj.state}${
+          }\n${t('PBI status: {{status}} ({{done}}/{{total}} done)', {
+            status: isAllDone ? t('Done') : t('Incomplete'),
+            done: spanObj.doneCount || 0,
+            total: spanObj.totalCount || 0,
+          })}`
+        : `${titlePrefix}\n${t('State: {{state}}', { state: spanObj.state })}${
             spanObj.startKey
-              ? `\nช่วงเวลา: ${dateLabel} (${spanObj.activeDayKeys?.length || 1} วันทำการ)`
+              ? `\n${t('Span: {{dates}} ({{days}} working days)', {
+                  dates: dateLabel,
+                  days: spanObj.activeDayKeys?.length || 1,
+                })}`
               : ''
           }${
             spanObj.isDraggedBeyondPlan && spanObj.plannedEndKey
-              ? `\nกำหนดเดิม: ${formatShortDate(spanObj.plannedEndKey)} (ลากยาวเกินแผน ${spanObj.delayDays || 0} วัน)`
+              ? `\n${t('Original due: {{date}} (extended {{days}}d past plan)', {
+                  date: formatShortDate(spanObj.plannedEndKey),
+                  days: spanObj.delayDays || 0,
+                })}`
               : ''
           }`;
 
@@ -1491,66 +1507,82 @@ export default function TeamScheduleView({
         <div className="bg-canvas rounded-md p-4 sm:p-5 shadow-level-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-caption-mono uppercase text-mute">
-              SPRINT CAP ({baseWorkingDays}D × 6H)
+              {t('SPRINT CAP ({{days}}D × 6H)', { days: baseWorkingDays })}
             </span>
           </div>
           <div className="text-display-md text-ink mt-1 font-mono">
-            <AnimatedCounter value={baseWorkingDays * 6} suffix="h/คน" />{' '}
+            <AnimatedCounter value={baseWorkingDays * 6} suffix={t('h/person')} />{' '}
             <span className="text-body-sm text-body font-mono">
-              ({baseWorkingDays} วัน)
+              {t('({{days}}d)', { days: baseWorkingDays })}
             </span>
           </div>
           <div className="text-caption text-body mt-1">
             {isCurrentOrFutureSprint && elapsedSprintWorkingDays > 0 ? (
               <span>
-                ผ่านไปแล้ว {elapsedSprintWorkingDays} วัน (-
-                {elapsedSprintWorkingDays * 6}h) ·{' '}
+                {t('{{days}}d elapsed (-{{hours}}h) ·', {
+                  days: elapsedSprintWorkingDays,
+                  hours: elapsedSprintWorkingDays * 6,
+                })}{' '}
                 <strong className="text-link-deep">
-                  เหลือ {remainingSprintWorkingDays * 6}h/คน
+                  {t('{{hours}}h/person left', {
+                    hours: remainingSprintWorkingDays * 6,
+                  })}
                 </strong>
               </span>
             ) : holidaysInSprint.length > 0 ? (
               <span className="text-error-deep font-medium">
-                วันหยุด {holidaysInSprint.length} วัน (
-                {holidaysInSprint.map((h) => `${h.dayNumber} ${h.monthShort}`).join(', ')})
+                {t('{{count}} holiday(s) ({{dates}})', {
+                  count: holidaysInSprint.length,
+                  dates: holidaysInSprint
+                    .map((h) => `${h.dayNumber} ${h.monthShort}`)
+                    .join(', '),
+                })}
               </span>
             ) : (
-              <span>ไม่มีวันหยุดใน Sprint นี้ (คิดวันละ 6 ชม.)</span>
+              <span>{t('No holidays in this sprint (6h/day)')}</span>
             )}
           </div>
         </div>
 
         <div className="bg-primary text-on-primary rounded-md p-4 sm:p-5 shadow-level-3">
           <div className="text-caption-mono uppercase text-mute">
-            WORKLOAD STATUS (ชม.ที่เหลือ)
+            {t('WORKLOAD STATUS (REMAINING HRS)')}
           </div>
           <div className="text-display-md text-on-primary mt-1 font-mono">
-            <AnimatedCounter value={teamTotals.membersCanTakeMore} suffix=" คน" />{' '}
+            <AnimatedCounter value={teamTotals.membersCanTakeMore} suffix={t(' people')} />{' '}
             <span className="text-body-sm text-cyan font-mono">
-              รับงานเพิ่มได้
+              {t('can take more')}
             </span>
           </div>
           <div className="text-caption text-mute mt-1 font-mono">
-            พอดี {teamTotals.membersFit} คน · งานล้น {teamTotals.membersOverloaded} คน
+            {t('Fit {{fit}} · Overloaded {{over}}', {
+              fit: teamTotals.membersFit,
+              over: teamTotals.membersOverloaded,
+            })}
           </div>
         </div>
 
         <div className="bg-canvas rounded-md p-4 sm:p-5 shadow-level-3">
           <div className="text-caption-mono uppercase text-mute">
-            REMAINING EFFORT VS REMAINING CAP
+            {t('REMAINING EFFORT VS REMAINING CAP')}
           </div>
           <div className="text-display-md text-ink mt-1 font-mono">
             <AnimatedCounter value={teamTotals.remainingPlanned} decimals={1} suffix="h" />{' '}
             <span className="text-body-sm text-mute">
-              / <AnimatedCounter value={teamTotals.remainingCapacity} decimals={1} suffix="h" /> ที่เหลือ
+              / <AnimatedCounter value={teamTotals.remainingCapacity} decimals={1} suffix="h" />{' '}
+              {t('left')}
             </span>
           </div>
           <div className="text-caption text-body mt-1">
-            ทั้ง Sprint: แผนรวม {formatNumber(teamTotals.totalPlanned)}h (เสร็จแล้ว{' '}
+            {t('Full sprint: Planned {{planned}}h (Done', {
+              planned: formatNumber(teamTotals.totalPlanned),
+            })}{' '}
             <span className="text-success-deep font-medium">
               -{formatNumber(teamTotals.completedPlanned)}h
             </span>{' '}
-            จาก Cap รวม {formatNumber(teamTotals.totalCapacity)}h)
+            {t('of {{cap}}h cap)', {
+              cap: formatNumber(teamTotals.totalCapacity),
+            })}
           </div>
         </div>
 
@@ -1569,15 +1601,15 @@ export default function TeamScheduleView({
         >
           <div className="text-caption-mono uppercase text-warning-deep flex items-center justify-between">
             <span className="font-semibold">
-              REVIEW {onlyReview ? '★ กรองอยู่' : ''}
+              {onlyReview ? t('REVIEW ★ FILTERED') : t('REVIEW')}
             </span>
             <Eye className="w-4 h-4 shrink-0" />
           </div>
           <div className="text-display-md text-warning-deep mt-1 font-mono">
-            <AnimatedCounter value={teamTotals.reviewCount} suffix=" ใบ" />
+            <AnimatedCounter value={teamTotals.reviewCount} suffix={t(' cards')} />
           </div>
           <div className="text-caption text-body mt-1">
-            Dev ทำเสร็จแล้ว รอเปิด PR / รอตรวจรีวิว (คลิกเพื่อกรอง)
+            {t('Dev complete, awaiting PR / code review (click to filter)')}
           </div>
         </div>
 
@@ -1598,15 +1630,17 @@ export default function TeamScheduleView({
         >
           <div className="text-caption-mono uppercase text-error-deep flex items-center justify-between">
             <span className="font-semibold">
-              OVERDUE (การ์ดล่าช้า) {onlyDelayed ? '★ กรองอยู่' : ''}
+              {onlyDelayed ? t('OVERDUE ★ FILTERED') : t('OVERDUE')}
             </span>
             <AlertTriangle className="w-4 h-4" />
           </div>
           <div className="text-display-md text-error-deep mt-1 font-mono">
-            <AnimatedCounter value={teamTotals.overdueCount} suffix=" ใบ" />
+            <AnimatedCounter value={teamTotals.overdueCount} suffix={t(' cards')} />
           </div>
           <div className="text-caption text-body mt-1">
-            เสร็จช้ากว่ากำหนด {teamTotals.completedLateCount} ใบ (คลิกเพื่อกรอง)
+            {t('Completed late: {{count}} cards (click to filter)', {
+              count: teamTotals.completedLateCount,
+            })}
           </div>
         </div>
       </div>
@@ -1617,10 +1651,10 @@ export default function TeamScheduleView({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-caption-mono uppercase text-mute">
-                SELECTABLE SPRINT HOLIDAYS
+                {t('SELECTABLE SPRINT HOLIDAYS')}
               </div>
               <h3 className="text-body-md-strong text-ink">
-                คลิกเลือกหรือยกเลิกวันหยุดใน Sprint นี้ (คำนวณชั่วโมงทำงานใหม่ทันที)
+                {t('Click to toggle holidays in this sprint (recalculates working hours immediately)')}
               </h3>
             </div>
             {Object.keys(customHolidaysMap || {}).length > 0 &&
@@ -1631,7 +1665,7 @@ export default function TeamScheduleView({
                   className="h-8 px-3 rounded-sm bg-canvas-soft hover:bg-canvas-soft-2 border border-hairline text-caption-mono text-ink inline-flex items-center gap-1.5"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>คืนค่าวันหยุดเริ่มต้น</span>
+                  <span>{t('Reset default holidays')}</span>
                 </button>
               )}
           </div>
@@ -1681,10 +1715,14 @@ export default function TeamScheduleView({
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
             <div>
               <div className="text-caption-mono uppercase text-mute">
-                TEAM SCHEDULE · SPRINT CAP ({baseWorkingDays * 6}H TOTAL)
+                {t('TEAM SCHEDULE · SPRINT CAP ({{hours}}H TOTAL)', {
+                  hours: baseWorkingDays * 6,
+                })}
               </div>
               <h2 className="text-display-sm text-ink mt-0.5">
-                ตารางเวลาทีม ({iteration?.name || 'Sprint'}) · คลิกที่หัวตารางวันที่เพื่อเปิด/ปิดวันหยุดได้
+                {t('Team Schedule ({{sprint}}) · Click any date header to toggle holidays', {
+                  sprint: iteration?.name || 'Sprint',
+                })}
               </h2>
             </div>
 
@@ -1698,7 +1736,7 @@ export default function TeamScheduleView({
                       : 'text-body hover:text-ink'
                   }`}
                 >
-                  ตารางรายคน (Matrix)
+                  {t('Member Matrix')}
                 </button>
                 <button
                   onClick={() => setScheduleMode('cards')}
@@ -1708,7 +1746,10 @@ export default function TeamScheduleView({
                       : 'text-body hover:text-ink'
                   }`}
                 >
-                  ตารางเวลาการ์ดตาม PBI ({scheduledPbiGroups.length} กลุ่ม · {scheduledCardList.length} ใบ)
+                  {t('PBI Card Timeline ({{groups}} groups · {{cards}} cards)', {
+                    groups: scheduledPbiGroups.length,
+                    cards: scheduledCardList.length,
+                  })}
                 </button>
               </div>
 
@@ -1734,7 +1775,9 @@ export default function TeamScheduleView({
                     <span className="w-3 h-3 rounded-full bg-white shadow-2xs" />
                   </span>
                   <span>
-                    {isAllMembersExpanded ? 'กางดูการ์ดทุกคนอยู่' : 'กางดูการ์ดทุกคน'}
+                    {isAllMembersExpanded
+                      ? t('All members expanded')
+                      : t('Expand all members')}
                   </span>
                 </button>
               ) : (
@@ -1760,7 +1803,9 @@ export default function TeamScheduleView({
                       <span className="w-3 h-3 rounded-full bg-white shadow-2xs" />
                     </span>
                     <span>
-                      {isAllPbiGroupsExpanded ? 'กางดูทุก PBI อยู่' : 'กางดูทุก PBI'}
+                      {isAllPbiGroupsExpanded
+                        ? t('All PBIs expanded')
+                        : t('Expand all PBIs')}
                     </span>
                   </button>
 
@@ -1776,8 +1821,8 @@ export default function TeamScheduleView({
                     }`}
                   >
                     {onlyDelayed
-                      ? '★ แสดงเฉพาะการ์ดที่ล่าช้า'
-                      : 'กรองเฉพาะการ์ดที่ล่าช้า'}
+                      ? t('★ Showing overdue only')
+                      : t('Filter overdue only')}
                   </button>
 
                   <button
@@ -1792,8 +1837,8 @@ export default function TeamScheduleView({
                     }`}
                   >
                     {onlyReview
-                      ? '★ แสดงเฉพาะการ์ดรอ Review'
-                      : 'กรองเฉพาะการ์ดรอ Review'}
+                      ? t('★ Showing review only')
+                      : t('Filter review only')}
                   </button>
                 </>
               )}
@@ -1806,14 +1851,14 @@ export default function TeamScheduleView({
                     : 'bg-canvas-soft hover:bg-canvas-soft-2 border-hairline text-ink'
                 }`}
               >
-                เลือกวันหยุด ({holidaysInSprint.length})
+                {t('Holidays ({{count}})', { count: holidaysInSprint.length })}
               </button>
 
               <button
                 onClick={() => setShowWeekends((v) => !v)}
                 className="h-8 px-3 rounded-sm bg-canvas-soft hover:bg-canvas-soft-2 border border-hairline text-caption-mono text-ink"
               >
-                {showWeekends ? 'ซ่อน ส.-อา.' : 'แสดง ส.-อา.'}
+                {showWeekends ? t('Hide weekends') : t('Show weekends')}
               </button>
             </div>
           </div>
@@ -1822,14 +1867,14 @@ export default function TeamScheduleView({
           <div className="pt-3 border-t border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0 sm:flex-wrap">
               <span className="text-caption-mono uppercase text-mute mr-1 shrink-0">
-                TYPE:
+                {t('TYPE:')}
               </span>
               {[
-                { id: 'ALL', label: 'ทั้งหมด (All)', count: typeSummaryCounts.ALL, dot: 'bg-ink' },
-                { id: 'task', label: 'TASK (งานย่อย)', count: typeSummaryCounts.task, dot: 'bg-link' },
-                { id: 'bug', label: 'BUG (บั๊ก)', count: typeSummaryCounts.bug, dot: 'bg-error' },
-                { id: 'test', label: 'TEST (ทดสอบ)', count: typeSummaryCounts.test, dot: 'bg-violet' },
-                { id: 'pbi', label: 'PBI (Backlog)', count: typeSummaryCounts.pbi, dot: 'bg-cyan' },
+                { id: 'ALL', label: t('All'), count: typeSummaryCounts.ALL, dot: 'bg-ink' },
+                { id: 'task', label: t('TASK'), count: typeSummaryCounts.task, dot: 'bg-link' },
+                { id: 'bug', label: t('BUG'), count: typeSummaryCounts.bug, dot: 'bg-error' },
+                { id: 'test', label: t('TEST'), count: typeSummaryCounts.test, dot: 'bg-violet' },
+                { id: 'pbi', label: t('PBI'), count: typeSummaryCounts.pbi, dot: 'bg-cyan' },
               ].map((btn) => {
                 const active =
                   btn.id === 'ALL'
@@ -1859,27 +1904,27 @@ export default function TeamScheduleView({
               })}
             </div>
 
-            {/* Updated Legend: ToDo = เทา, InProgress = ฟ้า, Review = ส้ม, Done = เขียว */}
+            {/* Status Legend: To Do = Gray, In Progress = Blue, Review = Amber, Done = Green, Overdue = Red */}
             <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 text-caption text-mute">
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-3.5 h-2 rounded-full bg-hairline-strong inline-block" />
-                <span>To Do</span>
+                <span>{t('To Do')}</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-3.5 h-2 rounded-full bg-link inline-block" />
-                <span>In Progress</span>
+                <span>{t('In Progress')}</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-3.5 h-2 rounded-full bg-warning inline-block" />
-                <span>Review</span>
+                <span>{t('Review')}</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-3.5 h-2 rounded-full bg-success inline-block" />
-                <span>Done</span>
+                <span>{t('Done')}</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-3.5 h-2 rounded-full bg-error inline-block" />
-                <span>ล่าช้า</span>
+                <span>{t('Overdue')}</span>
               </span>
             </div>
           </div>
@@ -1892,12 +1937,16 @@ export default function TeamScheduleView({
               <thead>
                 <tr className="bg-canvas-soft border-b border-hairline text-left">
                   <th className="py-2.5 px-2.5 sm:py-3 sm:px-4 text-caption-mono uppercase text-body sticky left-0 bg-canvas-soft z-10 w-[175px] min-w-[175px] max-w-[175px] sm:w-[245px] sm:min-w-[245px] sm:max-w-[245px] lg:w-[290px] lg:min-w-[290px] lg:max-w-[290px] border-r border-hairline">
-                    OWNER / TEAM MEMBER
+                    {t('OWNER / TEAM MEMBER')}
                   </th>
                   <th className="py-2.5 px-2.5 sm:py-3 sm:px-3 text-caption-mono uppercase text-body text-right w-[170px] min-w-[170px] max-w-[170px] sm:w-[205px] sm:min-w-[205px] sm:max-w-[205px] border-r border-hairline">
-                    <div>SPRINT CAP (รวม {baseWorkingDays * 6}H)</div>
+                    <div>
+                      {t('SPRINT CAP ({{hours}}H TOTAL)', {
+                        hours: baseWorkingDays * 6,
+                      })}
+                    </div>
                     <div className="text-[10px] text-mute font-normal">
-                      งานที่เหลือ / เวลาที่เหลือ
+                      {t('Remaining work / Remaining cap')}
                     </div>
                   </th>
                   {visibleDays.map((d) => (
@@ -1910,10 +1959,12 @@ export default function TeamScheduleView({
                       }}
                       title={
                         d.isWeekend
-                          ? 'วันหยุดสุดสัปดาห์'
+                          ? t('Weekend')
                           : d.isTeamHoliday
-                          ? `${d.holidayName} (คลิกเพื่อยกเลิกวันหยุด)`
-                          : 'คลิกเพื่อตั้งเป็นวันหยุด'
+                          ? t('{{name}} (click to unset holiday)', {
+                              name: d.holidayName,
+                            })
+                          : t('Click to mark as holiday')
                       }
                       className={`py-2 px-1 text-center w-[54px] min-w-[54px] max-w-[54px] sm:w-[58px] sm:min-w-[58px] sm:max-w-[58px] border-r border-hairline last:border-r-0 ${
                         !d.isWeekend ? 'cursor-pointer hover:bg-canvas-soft-2' : ''
@@ -1955,8 +2006,8 @@ export default function TeamScheduleView({
                 {scheduleRows.map((member) => {
                   const isExpanded = expandedMembers.has(member.name);
                   const isUnassigned = member.name === 'Unassigned';
-                  const filteredMemberSpans = member.itemSpans.filter((t) =>
-                    isTypeMatch(t.type)
+                  const filteredMemberSpans = member.itemSpans.filter((sp) =>
+                    isTypeMatch(sp.type)
                   );
 
                   if (
@@ -2000,7 +2051,9 @@ export default function TeamScheduleView({
                                         onSelectAssignee(member.name);
                                       }
                                     }}
-                                    title={`ดูโปรไฟล์และภาระงานของ ${member.name}`}
+                                    title={t('View profile & workload for {{name}}', {
+                                      name: member.name,
+                                    })}
                                     className="p-1 rounded-xs bg-canvas-soft hover:bg-primary hover:text-on-primary border border-hairline text-ink shrink-0 transition-colors inline-flex items-center justify-center"
                                   >
                                     <User className="w-3.5 h-3.5" />
@@ -2009,16 +2062,23 @@ export default function TeamScheduleView({
                               </div>
                               <div className="text-caption-mono text-mute flex flex-wrap items-center gap-1 mt-0.5">
                                 <span>
-                                  เสร็จ {member.doneCards}/{member.items.length} ใบ
+                                  {t('Done {{done}}/{{total}}', {
+                                    done: member.doneCards,
+                                    total: member.items.length,
+                                  })}
                                 </span>
                                 {!isUnassigned && (
                                   <span className="hidden sm:inline">
-                                    · ทั้ง Sprint {formatNumber(member.totalCapacityHours)}h
+                                    {t('· Full sprint {{hours}}h', {
+                                      hours: formatNumber(member.totalCapacityHours),
+                                    })}
                                   </span>
                                 )}
                                 {member.leaveDaysCount > 0 && (
                                   <span className="text-error-deep font-medium">
-                                    · ลา {member.leaveDaysCount} วัน
+                                    {t('· Leave {{days}}d', {
+                                      days: member.leaveDaysCount,
+                                    })}
                                   </span>
                                 )}
                               </div>
@@ -2061,49 +2121,63 @@ export default function TeamScheduleView({
                             {!isUnassigned && (
                               <span
                                 className="text-caption text-ink font-semibold"
-                                title={`งานทั้งหมด ${formatNumber(member.totalPlannedEffort)}h (เสร็จแล้ว -${formatNumber(member.completedPlannedEffort)}h = เหลือ ${formatNumber(member.remainingPlannedEffort)}h) | เวลาทั้ง Sprint ${formatNumber(member.totalCapacityHours)}h (ผ่านไปแล้ว -${formatNumber(member.elapsedCapacityHours)}h = เหลือ ${formatNumber(member.remainingCapacityHours)}h)`}
+                                title={t(
+                                  'Total work {{total}}h (Done -{{done}}h = {{rem}}h left) | Full sprint cap {{cap}}h (Elapsed -{{elapsed}}h = {{remCap}}h left)',
+                                  {
+                                    total: formatNumber(member.totalPlannedEffort),
+                                    done: formatNumber(member.completedPlannedEffort),
+                                    rem: formatNumber(member.remainingPlannedEffort),
+                                    cap: formatNumber(member.totalCapacityHours),
+                                    elapsed: formatNumber(member.elapsedCapacityHours),
+                                    remCap: formatNumber(member.remainingCapacityHours),
+                                  }
+                                )}
                               >
-                                เหลือ {formatNumber(member.remainingPlannedEffort)}h /{' '}
-                                {formatNumber(member.remainingCapacityHours)}h
+                                {t('{{rem}}h / {{cap}}h left', {
+                                  rem: formatNumber(member.remainingPlannedEffort),
+                                  cap: formatNumber(member.remainingCapacityHours),
+                                })}
                               </span>
                             )}
                             {isUnassigned ? (
                               <span className="text-caption text-mute">
-                                ยังไม่ระบุเจ้าของ
+                                {t('Unassigned')}
                               </span>
                             ) : member.capStatus === 'can-take-more' ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-soft/70 text-cyan-deep border border-cyan-deep/30 text-[10px] font-medium">
-                                รับงานเพิ่มได้
+                                {t('Can take more')}
                               </span>
                             ) : member.capStatus === 'overloaded' ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-error-soft text-error-deep text-[10px] font-medium">
-                                งานล้น
+                                {t('Overloaded')}
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-soft text-success-deep text-[10px] font-medium">
-                                พอดี
+                                {t('Fit')}
                               </span>
                             )}
                           </div>
 
                           <div className="text-[10px] text-mute">
-                            รวมทั้ง Sprint: {formatNumber(member.totalPlannedEffort)}h / Cap{' '}
-                            {formatNumber(member.totalCapacityHours)}h
+                            {t('Full sprint: {{planned}}h / Cap {{cap}}h', {
+                              planned: formatNumber(member.totalPlannedEffort),
+                              cap: formatNumber(member.totalCapacityHours),
+                            })}
                           </div>
 
                           <div>
                             {member.overdueCards > 0 ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-error-soft text-error-deep text-[10px] font-medium">
                                 <AlertTriangle className="w-2.5 h-2.5" />
-                                การ์ดช้า {member.overdueCards} ใบ
+                                {t('{{count}} overdue', { count: member.overdueCards })}
                               </span>
                             ) : member.reviewCards > 0 ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep text-[10px] font-medium">
-                                Review {member.reviewCards} ใบ
+                                {t('{{count}} in review', { count: member.reviewCards })}
                               </span>
                             ) : member.completedLateCards > 0 ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep text-[10px]">
-                                เสร็จช้า {member.completedLateCards} ใบ
+                                {t('{{count}} done late', { count: member.completedLateCards })}
                               </span>
                             ) : null}
                           </div>
@@ -2125,10 +2199,10 @@ export default function TeamScheduleView({
                               <td
                                 key={d.key}
                                 className="py-2 px-1 text-center w-[54px] min-w-[54px] max-w-[54px] sm:w-[58px] sm:min-w-[58px] sm:max-w-[58px] bg-error-soft/40 border-r border-hairline last:border-r-0"
-                                title={cell.holidayName || 'วันหยุด'}
+                                title={cell.holidayName || t('Holiday')}
                               >
                                 <span className="text-[10px] font-mono text-error-deep font-medium block">
-                                  หยุด
+                                  {t('Off')}
                                 </span>
                               </td>
                             );
@@ -2139,10 +2213,10 @@ export default function TeamScheduleView({
                               <td
                                 key={d.key}
                                 className="py-2 px-1 text-center w-[54px] min-w-[54px] max-w-[54px] sm:w-[58px] sm:min-w-[58px] sm:max-w-[58px] bg-error-soft/70 border-r border-hairline last:border-r-0"
-                                title={`${member.name} ลางาน`}
+                                title={t('{{name}} on leave', { name: member.name })}
                               >
                                 <span className="text-[10px] font-mono text-error-deep font-medium">
-                                  ลา
+                                  {t('Leave')}
                                 </span>
                               </td>
                             );
@@ -2232,7 +2306,7 @@ export default function TeamScheduleView({
                                           `[${getWorkItemTypeMeta(i.type).shortLabel}] #${i.id} ${i.title} (${formatShortDate(i.startKey)} → ${formatShortDate(i.endKey)} · ${i.state})`
                                       )
                                       .join('\n')
-                                  : 'ไม่มีการ์ดที่ระบุวันทำงานตรงกับวันนี้'
+                                  : t('No scheduled cards for this day')
                               }
                             >
                               {count > 0 ? (
@@ -2253,11 +2327,11 @@ export default function TeamScheduleView({
                                     >
                                       {hrs > 0
                                         ? `${formatNumber(hrs)}h`
-                                        : `${count} ใบ`}
+                                        : t('{{count}} cards', { count })}
                                     </span>
                                     {hrs > 0 && (
                                       <span className="text-[10px] font-mono text-mute">
-                                        {count} ใบ
+                                        {t('{{count}} cards', { count })}
                                       </span>
                                     )}
                                     <div className="flex items-center justify-center gap-0.5 mt-0.5">
@@ -2332,11 +2406,11 @@ export default function TeamScheduleView({
                                   <td className="py-1.5 px-2.5 sm:px-3 text-right border-r border-hairline whitespace-nowrap w-[170px] min-w-[170px] max-w-[170px] sm:w-[205px] sm:min-w-[205px] sm:max-w-[205px]">
                                     <div className="text-[11px] font-mono text-ink font-medium">
                                       {pbiGrp.isAllDone ? (
-                                        <span className="text-success-deep font-semibold">✓ เสร็จ</span>
+                                        <span className="text-success-deep font-semibold">{t('✓ Done')}</span>
                                       ) : (
-                                        <span className="text-ink font-semibold">ยังไม่เสร็จ</span>
+                                        <span className="text-ink font-semibold">{t('Incomplete')}</span>
                                       )}{' '}
-                                      {pbiGrp.doneCount}/{pbiGrp.totalCount} ใบ
+                                      {pbiGrp.doneCount}/{pbiGrp.totalCount}
                                     </div>
                                   </td>
 
@@ -2411,7 +2485,7 @@ export default function TeamScheduleView({
                                           {formatShortDate(task.startKey)} →{' '}
                                           {formatShortDate(task.endKey)}{' '}
                                           <span className="text-[10px] text-ink/70">
-                                            ({task.activeDayKeys.length} วัน)
+                                            {t('({{days}}d)', { days: task.activeDayKeys.length })}
                                           </span>
                                         </div>
                                       </td>
@@ -2419,8 +2493,10 @@ export default function TeamScheduleView({
                                       <td className="py-2 px-2.5 sm:px-3 text-right border-r border-hairline whitespace-nowrap w-[170px] min-w-[170px] max-w-[170px] sm:w-[205px] sm:min-w-[205px] sm:max-w-[205px]">
                                         <DelayBadge item={task} />
                                         <div className="text-[10px] font-mono text-mute mt-0.5">
-                                          {task.state} · Planned{' '}
-                                          {formatNumber(task.plannedEffort)}h
+                                          {t('{{state}} · Planned {{hours}}h', {
+                                            state: task.state,
+                                            hours: formatNumber(task.plannedEffort),
+                                          })}
                                         </div>
                                       </td>
 
@@ -2497,13 +2573,13 @@ export default function TeamScheduleView({
               <thead>
                 <tr className="bg-canvas-soft border-b border-hairline text-left">
                   <th className="py-2.5 px-4 text-caption-mono uppercase text-body sticky left-0 bg-canvas-soft z-10 w-[260px] min-w-[260px] max-w-[260px] lg:w-[310px] lg:min-w-[310px] lg:max-w-[310px] border-r border-hairline">
-                    PBI (KPI) & CHILD CARDS
+                    {t('PBI (KPI) & CHILD CARDS')}
                   </th>
                   <th className="py-2.5 px-3 text-caption-mono uppercase text-body w-[150px] min-w-[150px] max-w-[150px] border-r border-hairline">
-                    OWNER & STATE
+                    {t('OWNER & STATE')}
                   </th>
                   <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right w-[170px] min-w-[170px] max-w-[170px] border-r border-hairline">
-                    START → DUE & STATUS
+                    {t('START → DUE & STATUS')}
                   </th>
                   {visibleDays.map((d) => (
                     <th
@@ -2597,14 +2673,16 @@ export default function TeamScheduleView({
                         <td className="py-2.5 px-3 border-r border-hairline w-[150px] min-w-[150px] max-w-[150px]">
                           <div className="font-mono text-caption text-ink font-medium">
                             {grp.isAllDone ? (
-                              <span className="text-success-deep font-semibold">✓ เสร็จแล้ว</span>
+                              <span className="text-success-deep font-semibold">{t('✓ Done')}</span>
                             ) : (
-                              <span className="text-ink font-semibold">ยังไม่เสร็จ</span>
+                              <span className="text-ink font-semibold">{t('Incomplete')}</span>
                             )}{' '}
-                            ({grp.doneCount}/{grp.totalCount} ใบ)
+                            ({grp.doneCount}/{grp.totalCount})
                           </div>
                           <div className="text-[11px] font-mono text-mute mt-0.5">
-                            Planned {formatNumber(grp.totalPlannedEffort)}h
+                            {t('Planned {{hours}}h', {
+                              hours: formatNumber(grp.totalPlannedEffort),
+                            })}
                           </div>
                         </td>
 
@@ -2615,8 +2693,10 @@ export default function TeamScheduleView({
                           </div>
                           <div className="text-[10px] font-mono text-mute mt-0.5">
                             {grp.activeDayKeys.length > 0
-                              ? `ระยะเวลา ${grp.activeDayKeys.length} วันทำการ`
-                              : 'ไม่ระบุวัน'}
+                              ? t('Duration {{days}} working days', {
+                                  days: grp.activeDayKeys.length,
+                                })
+                              : t('No dates')}
                           </div>
                         </td>
 
@@ -2691,8 +2771,10 @@ export default function TeamScheduleView({
                                     )}
                                   </div>
                                   <div className="font-mono text-[10px] text-mute mt-0.5">
-                                    Planned {formatNumber(item.plannedEffort)}h · Actual{' '}
-                                    {formatNumber(item.actualEffort)}h
+                                    {t('Planned {{planned}}h · Actual {{actual}}h', {
+                                      planned: formatNumber(item.plannedEffort),
+                                      actual: formatNumber(item.actualEffort),
+                                    })}
                                   </div>
                                 </td>
 
@@ -2700,7 +2782,7 @@ export default function TeamScheduleView({
                                   <div className="text-caption font-medium text-ink truncate">
                                     {item.assignedTo?.name || (
                                       <span className="text-mute font-normal">
-                                        Unassigned
+                                        {t('Unassigned')}
                                       </span>
                                     )}
                                   </div>
@@ -2753,7 +2835,7 @@ export default function TeamScheduleView({
                                     </td>
                                     <td className="py-1.5 px-3 border-r border-hairline">
                                       <span className="text-caption text-ink">
-                                        {tc.assignedTo?.name || 'Unassigned'}
+                                        {tc.assignedTo?.name || t('Unassigned')}
                                       </span>
                                     </td>
                                     <td className="py-1.5 px-3 text-right border-r border-hairline">
@@ -2778,7 +2860,7 @@ export default function TeamScheduleView({
                       colSpan={3 + visibleDays.length}
                       className="py-12 text-center text-body-md text-mute"
                     >
-                      ไม่พบการ์ดที่ตรงกับเงื่อนไขใน Sprint นี้
+                      {t('No cards match the current filters in this sprint.')}
                     </td>
                   </tr>
                 )}

@@ -23,6 +23,7 @@ import CustomDropdown from './CustomDropdown.jsx';
 import AnimatedCounter from './AnimatedCounter.jsx';
 import { apiFetch } from '../utils/auth.js';
 import { isDraftWorkItem } from '../utils/workItemHelpers.js';
+import { useI18n, translate, getIntlLocale } from '../i18n/index.jsx';
 
 function formatRelativeTime(dateStr) {
   if (!dateStr) return '—';
@@ -30,18 +31,18 @@ function formatRelativeTime(dateStr) {
   if (Number.isNaN(d.getTime())) return '—';
   const diffMs = Date.now() - d.getTime();
   const diffMins = Math.floor(diffMs / 60000);
-  if (diffMins < 60) return `${Math.max(1, diffMins)} นาทีที่แล้ว`;
+  if (diffMins < 60) return translate('{{count}}m ago', { count: Math.max(1, diffMins) });
   const diffHours = Math.floor(diffMins / 60);
-  if (diffHours < 24) return `${diffHours} ชม. ที่แล้ว`;
+  if (diffHours < 24) return translate('{{count}}h ago', { count: diffHours });
   const diffDays = Math.floor(diffHours / 24);
-  return `${diffDays} วันที่แล้ว`;
+  return translate('{{count}}d ago', { count: diffDays });
 }
 
-function formatDateTimeShort(dateStr) {
+function formatDateTimeShort(dateStr, locale) {
   if (!dateStr) return '—';
   const d = new Date(dateStr);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('th-TH', {
+  return d.toLocaleDateString(locale || getIntlLocale(), {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -51,6 +52,7 @@ function formatDateTimeShort(dateStr) {
 }
 
 function PipelineHealthBadge({ health, pipelines = [] }) {
+  const { t } = useI18n();
   const failedCount = pipelines.filter((p) => p.state === 'failed').length;
   const passedCount = pipelines.filter((p) => p.state === 'passed').length;
 
@@ -58,7 +60,7 @@ function PipelineHealthBadge({ health, pipelines = [] }) {
     return (
       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-error-soft text-error-deep border border-error/40 text-caption-mono font-medium">
         <Flame className="w-3.5 h-3.5 shrink-0" />
-        <span>Pipeline ระเบิด ({failedCount} ตัวพัง)</span>
+        <span>{t('Pipeline failed ({{count}} failed)', { count: failedCount })}</span>
       </span>
     );
   }
@@ -66,7 +68,7 @@ function PipelineHealthBadge({ health, pipelines = [] }) {
     return (
       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning-soft text-warning-deep border border-warning/30 text-caption-mono font-medium">
         <PlayCircle className="w-3.5 h-3.5 shrink-0 animate-pulse" />
-        <span>กำลังรัน Pipeline...</span>
+        <span>{t('Running pipeline...')}</span>
       </span>
     );
   }
@@ -74,7 +76,7 @@ function PipelineHealthBadge({ health, pipelines = [] }) {
     return (
       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-canvas-soft-2 text-body border border-hairline text-caption-mono font-medium">
         <Clock className="w-3.5 h-3.5 shrink-0" />
-        <span>รอคิวรัน Pipeline</span>
+        <span>{t('Pipeline queued')}</span>
       </span>
     );
   }
@@ -82,39 +84,45 @@ function PipelineHealthBadge({ health, pipelines = [] }) {
     return (
       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success-soft text-success-deep border border-success/30 text-caption-mono font-medium">
         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-        <span>Pipeline รันผ่าน ({passedCount}/{pipelines.length})</span>
+        <span>
+          {t('Pipeline passed ({{passed}}/{{total}})', {
+            passed: passedCount,
+            total: pipelines.length,
+          })}
+        </span>
       </span>
     );
   }
   return (
     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-canvas-soft-2 text-mute border border-hairline text-caption-mono">
-      <span>ไม่มี Pipeline ผูกไว้</span>
+      <span>{t('No pipelines linked')}</span>
     </span>
   );
 }
 
 function ReviewerVoteChip({ reviewer }) {
+  const { t } = useI18n();
   const { name, voteStatus, isRequired } = reviewer;
 
   let chipStyle = 'bg-warning-soft/70 text-warning-deep border-warning/30';
-  let statusText = 'รอกด Confirm';
+  let statusText = t('Waiting for approval');
   let Icon = Clock;
 
   if (voteStatus === 'approved') {
     chipStyle = 'bg-success-soft text-success-deep border-success/30';
-    statusText = 'Confirm แล้ว';
+    statusText = t('Approved');
     Icon = CheckCircle2;
   } else if (voteStatus === 'approved-suggestions') {
     chipStyle = 'bg-success-soft text-success-deep border-success/30';
-    statusText = 'Confirm (มีข้อเสนอแนะ)';
+    statusText = t('Approved with suggestions');
     Icon = CheckCircle2;
   } else if (voteStatus === 'waiting-for-author') {
     chipStyle = 'bg-violet-soft text-violet-deep border-violet/30';
-    statusText = 'รอคนเปิด PR แก้ไข';
+    statusText = t('Waiting for author');
     Icon = AlertTriangle;
   } else if (voteStatus === 'rejected') {
     chipStyle = 'bg-error-soft text-error-deep border-error/40';
-    statusText = 'ไม่อนุมัติ (Rejected)';
+    statusText = t('Rejected');
     Icon = XCircle;
   }
 
@@ -127,7 +135,7 @@ function ReviewerVoteChip({ reviewer }) {
       <span className="font-mono text-[10px] opacity-90">· {statusText}</span>
       {isRequired && (
         <span className="px-1 py-0.2 rounded-xs bg-primary text-on-primary font-mono text-[9px] uppercase">
-          จำเป็นต้องกด
+          {t('Required')}
         </span>
       )}
     </div>
@@ -141,6 +149,7 @@ export default function PullRequestsView({
   defaultCollapsed = false,
   isCsvMode = false,
 }) {
+  const { t, intlLocale } = useI18n();
   const [prs, setPrs] = useState([]);
   const [totalProjectPrs, setTotalProjectPrs] = useState(0);
   const [loading, setLoading] = useState(!isCsvMode);
@@ -392,10 +401,10 @@ export default function PullRequestsView({
       <section className="bg-canvas rounded-md p-8 sm:p-12 shadow-level-3 border border-hairline text-center space-y-3">
         <GitPullRequest className="w-8 h-8 text-mute mx-auto" />
         <h2 className="text-display-sm text-ink">
-          ข้อมูล Pull Requests ใช้ได้เมื่อเชื่อมต่อผ่าน Azure DevOps Token (Read-Only).
+          {t('Pull Requests require an Azure DevOps Read-Only Token.')}
         </h2>
         <p className="text-body-sm text-body max-w-lg mx-auto">
-          ขณะนี้คุณกำลังใช้งานในโหมดไฟล์ CSV ซึ่งไม่มีข้อมูล Git Pull Requests และ Pipelines หากต้องการดูสถานะ PR สามารถเชื่อมต่อด้วย Read-Only Token ได้จากเมนู Logout
+          {t('You are currently in CSV mode, which does not include Git Pull Requests or Pipelines. To view PR status, connect with a Read-Only Token from the Logout menu.')}
         </p>
       </section>
     );
@@ -410,18 +419,21 @@ export default function PullRequestsView({
           className="bg-canvas rounded-md p-4 sm:p-5 shadow-level-3 cursor-pointer hover:bg-canvas-soft transition-colors"
         >
           <div className="text-caption-mono uppercase text-mute flex items-center justify-between">
-            <span>PULL REQUESTS</span>
+            <span>{t('PULL REQUESTS')}</span>
             <GitPullRequest className="w-4 h-4 text-ink" />
           </div>
           <div className="text-display-md text-ink mt-1 font-mono">
             <AnimatedCounter value={summary.total} suffix=" PRs" />
           </div>
           <div className="text-caption text-body mt-1">
-            แสดงรายการ PR ของทีม ({totalProjectPrs} PR ในโปรเจกต์) · Draft {summary.draftCount} รายการ
+            {t('Team PRs ({{projectTotal}} in project) · {{drafts}} drafts', {
+              projectTotal: totalProjectPrs,
+              drafts: summary.draftCount,
+            })}
           </div>
         </div>
 
-        {/* Waiting for Confirm Card */}
+        {/* Waiting for Approval Card */}
         <div
           onClick={() =>
             setQuickFilter((f) =>
@@ -431,18 +443,20 @@ export default function PullRequestsView({
           className="bg-primary text-on-primary rounded-md p-4 sm:p-5 shadow-level-3 cursor-pointer transition-all"
         >
           <div className="text-caption-mono uppercase text-mute flex items-center justify-between">
-            <span>WAITING FOR CONFIRM</span>
+            <span>{t('WAITING FOR APPROVAL')}</span>
             <UserCheck className="w-4 h-4 text-cyan" />
           </div>
           <div className="text-display-md text-on-primary mt-1 font-mono">
             <AnimatedCounter value={summary.needConfirm} suffix=" PRs" />
           </div>
           <div className="text-caption text-cyan mt-1 font-mono">
-            รอกด Approve · พร้อม Merge แล้ว {summary.readyToMerge} PR
+            {t('Pending approval · {{ready}} ready to merge', {
+              ready: summary.readyToMerge,
+            })}
           </div>
         </div>
 
-        {/* Pipeline Exploded / Failed Card */}
+        {/* Failed Pipelines Card */}
         <div
           onClick={() =>
             setQuickFilter((f) =>
@@ -456,15 +470,17 @@ export default function PullRequestsView({
           }`}
         >
           <div className="text-caption-mono uppercase text-error-deep flex items-center justify-between">
-            <span>PIPELINES ระเบิด (FAILED)</span>
+            <span>{t('FAILED PIPELINES')}</span>
             <Flame className="w-4 h-4 text-error-deep" />
           </div>
           <div className="text-display-md text-error-deep mt-1 font-mono">
             <AnimatedCounter value={summary.failedPipelines} suffix=" PRs" />
           </div>
           <div className="text-caption text-body mt-1">
-            รันผ่าน {summary.passedPipelines} PR · กำลังรัน/รอคิว{' '}
-            {summary.runningPipelines} PR
+            {t('{{passed}} passed · {{running}} running/queued', {
+              passed: summary.passedPipelines,
+              running: summary.runningPipelines,
+            })}
           </div>
         </div>
 
@@ -480,14 +496,14 @@ export default function PullRequestsView({
           }`}
         >
           <div className="text-caption-mono uppercase text-warning-deep flex items-center justify-between">
-            <span>MERGE CONFLICTS</span>
+            <span>{t('MERGE CONFLICTS')}</span>
             <ShieldAlert className="w-4 h-4 text-warning-deep" />
           </div>
           <div className="text-display-md text-warning-deep mt-1 font-mono">
             <AnimatedCounter value={summary.conflicts} suffix=" PRs" />
           </div>
           <div className="text-caption text-body mt-1">
-            คลิกเพื่อกรองเฉพาะ PR ที่ติด Conflict
+            {t('Click to filter PRs with merge conflicts')}
           </div>
         </div>
       </div>
@@ -499,10 +515,12 @@ export default function PullRequestsView({
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
             <div>
               <div className="text-caption-mono uppercase text-mute">
-                AZURE REPOS PULL REQUESTS & PIPELINE CHECKS
+                {t('AZURE REPOS PULL REQUESTS & PIPELINE CHECKS')}
               </div>
               <h2 className="text-display-sm text-ink mt-0.5">
-                รายการ Pull Requests, คนที่ต้องกด Confirm และสถานะ Pipeline ({filteredPrs.length}).
+                {t('Pull Requests, required reviewers, and pipeline status ({{count}}).', {
+                  count: filteredPrs.length,
+                })}
               </h2>
             </div>
 
@@ -529,7 +547,7 @@ export default function PullRequestsView({
                   <span className="w-3 h-3 rounded-full bg-white shadow-2xs" />
                 </span>
                 <span>
-                  {isAllPrsExpanded ? 'กางดูทั้งหมดอยู่' : 'กางดูทั้งหมด'}
+                  {isAllPrsExpanded ? t('All expanded') : t('Expand all')}
                 </span>
               </button>
 
@@ -543,7 +561,7 @@ export default function PullRequestsView({
                       : 'text-body hover:text-ink'
                   }`}
                 >
-                  กำลังเปิดอยู่ (Active)
+                  {t('Active')}
                 </button>
                 <button
                   onClick={() => setPrStatusFilter('completed')}
@@ -553,7 +571,7 @@ export default function PullRequestsView({
                       : 'text-body hover:text-ink'
                   }`}
                 >
-                  Merge แล้ว (Completed)
+                  {t('Completed (Merged)')}
                 </button>
               </div>
 
@@ -565,7 +583,7 @@ export default function PullRequestsView({
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-link' : ''}`}
                 />
-                <span>Refresh PRs</span>
+                <span>{t('Refresh PRs')}</span>
               </button>
             </div>
           </div>
@@ -573,26 +591,26 @@ export default function PullRequestsView({
           {/* Quick Status Filter Pills */}
           <div className="flex items-center gap-2 pt-2 border-t border-hairline overflow-x-auto no-scrollbar pb-0.5 sm:pb-0 sm:flex-wrap">
             {[
-              { id: 'ALL', label: `ทั้งหมด (${prs.length})` },
+              { id: 'ALL', label: t('All ({{count}})', { count: prs.length }) },
               {
                 id: 'FAILED_PIPELINE',
-                label: `💥 Pipeline ระเบิด (${summary.failedPipelines})`,
+                label: t('💥 Failed pipelines ({{count}})', { count: summary.failedPipelines }),
               },
               {
                 id: 'NEED_CONFIRM',
-                label: `⏳ รอคนกด Confirm (${summary.needConfirm})`,
+                label: t('⏳ Waiting for approval ({{count}})', { count: summary.needConfirm }),
               },
               {
                 id: 'READY',
-                label: `✅ Confirm ครบ & ไม่พัง (${summary.readyToMerge})`,
+                label: t('✅ Approved & passing ({{count}})', { count: summary.readyToMerge }),
               },
               {
                 id: 'DRAFT',
-                label: `📝 ยังเป็น Draft / การ์ด Draft (${summary.draftCount})`,
+                label: t('📝 Draft PR / Draft card ({{count}})', { count: summary.draftCount }),
               },
               {
                 id: 'CONFLICT',
-                label: `⚠️ ติด Conflict (${summary.conflicts})`,
+                label: t('⚠️ Merge conflicts ({{count}})', { count: summary.conflicts }),
               },
             ].map((pill) => {
               const active = quickFilter === pill.id;
@@ -620,7 +638,7 @@ export default function PullRequestsView({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="ค้นหาเลข PR, ชื่อ PR, Repo, Branch, คนเปิด..."
+                placeholder={t('Search PR ID, title, repo, branch, or author...')}
                 className="w-full h-10 pl-9 pr-3 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm"
               />
             </div>
@@ -628,12 +646,12 @@ export default function PullRequestsView({
             <CustomDropdown
               value={authorFilter}
               onChange={setAuthorFilter}
-              placeholder="คนเปิด PR ทั้งหมด"
+              placeholder={t('All authors')}
               options={[
-                { value: 'ALL', label: 'คนเปิด PR ทั้งหมด (All Authors)' },
+                { value: 'ALL', label: t('All Authors') },
                 ...summary.authors.map((name) => ({
                   value: name,
-                  label: `เปิดโดย: ${name}`,
+                  label: t('Author: {{name}}', { name }),
                 })),
               ]}
               className="min-w-[200px]"
@@ -642,12 +660,12 @@ export default function PullRequestsView({
             <CustomDropdown
               value={reviewerFilter}
               onChange={setReviewerFilter}
-              placeholder="คนกด Confirm ทั้งหมด"
+              placeholder={t('All reviewers')}
               options={[
-                { value: 'ALL', label: 'คนกด Confirm ทั้งหมด (All Reviewers)' },
+                { value: 'ALL', label: t('All Reviewers') },
                 ...summary.reviewers.map((name) => ({
                   value: name,
-                  label: `Reviewer: ${name}`,
+                  label: t('Reviewer: {{name}}', { name }),
                 })),
               ]}
               className="min-w-[220px]"
@@ -658,7 +676,7 @@ export default function PullRequestsView({
         {/* Loading / Error / PR Cards List */}
         {error ? (
           <div className="p-4 sm:p-6 text-error-deep bg-error-soft/40 text-body-sm">
-            เกิดข้อผิดพลาดในการดึงข้อมูล PR: {error}
+            {t('Failed to fetch pull requests: {{error}}', { error })}
           </div>
         ) : loading ? (
           <div className="p-4 sm:p-6 space-y-4">
@@ -671,7 +689,7 @@ export default function PullRequestsView({
           </div>
         ) : filteredPrs.length === 0 ? (
           <div className="p-8 sm:p-12 text-center text-body-md text-mute">
-            ไม่พบรายการ Pull Request ที่ตรงกับเงื่อนไข
+            {t('No pull requests match the current filters.')}
           </div>
         ) : (
           <div className="divide-y divide-hairline">
@@ -716,19 +734,21 @@ export default function PullRequestsView({
                         {pr.isDraft && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-link-bg-soft text-link-deep border border-link/30 text-caption-mono font-semibold">
                             <FileWarning className="w-3 h-3" />
-                            DRAFT
+                            {t('DRAFT')}
                           </span>
                         )}
                         {draftLinkedCards.length > 0 && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-soft text-violet-deep border border-violet/30 text-caption-mono font-medium">
                             <FileWarning className="w-3 h-3" />
-                            มีการ์ด Draft ({draftLinkedCards.length} ใบ)
+                            {t('Has draft cards ({{count}})', {
+                              count: draftLinkedCards.length,
+                            })}
                           </span>
                         )}
                         {hasConflict && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-error-soft text-error-deep border border-error/40 text-caption-mono font-medium">
                             <AlertTriangle className="w-3 h-3" />
-                            Merge Conflict!
+                            {t('Merge Conflict!')}
                           </span>
                         )}
                         <span className="inline-flex items-center gap-1 text-caption-mono text-body bg-canvas-soft px-2 py-0.5 rounded-xs border border-hairline max-w-full overflow-hidden">
@@ -763,7 +783,7 @@ export default function PullRequestsView({
                       {/* Created By & Time */}
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-body-sm text-body">
                         <span>
-                          เปิด PR โดย:{' '}
+                          {t('Opened by:')}{' '}
                           <strong className="text-ink">
                             {pr.createdBy?.name}
                           </strong>
@@ -771,7 +791,7 @@ export default function PullRequestsView({
                         <span className="hidden sm:inline">·</span>
                         <span className="font-mono text-caption text-mute">
                           {formatRelativeTime(pr.creationDate)} (
-                          {formatDateTimeShort(pr.creationDate)})
+                          {formatDateTimeShort(pr.creationDate, intlLocale)})
                         </span>
                       </div>
                     </div>
@@ -787,14 +807,18 @@ export default function PullRequestsView({
                         {pr.isApprovalComplete ? (
                           <span className="inline-flex items-center gap-1 text-success-deep font-medium">
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            กด Confirm ครบแล้ว ({pr.approvedCount}/
-                            {pr.minimumApproverCount})
+                            {t('Approved ({{approved}}/{{min}})', {
+                              approved: pr.approvedCount,
+                              min: pr.minimumApproverCount,
+                            })}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-warning-deep font-medium">
                             <Clock className="w-3.5 h-3.5" />
-                            ยังรอคนกด Confirm ({pr.approvedCount}/
-                            {pr.minimumApproverCount} คน)
+                            {t('Waiting for approval ({{approved}}/{{min}})', {
+                              approved: pr.approvedCount,
+                              min: pr.minimumApproverCount,
+                            })}
                           </span>
                         )}
                       </div>
@@ -805,16 +829,16 @@ export default function PullRequestsView({
                   {pr.description && (
                     <div className="mt-3 p-3 sm:p-3.5 rounded-sm bg-canvas-soft border border-hairline text-body-sm text-ink whitespace-pre-wrap break-words font-sans leading-relaxed">
                       <div className="text-caption-mono uppercase text-mute mb-1">
-                        รายละเอียด PR (DESCRIPTION):
+                        {t('PR DESCRIPTION:')}
                       </div>
                       {pr.description}
                     </div>
                   )}
 
-                  {/* Toggle Bar to Hide / Show: คนที่ต้องกด Confirm, PIPELINES / BUILD CHECKS, LINKED CARDS */}
+                  {/* Toggle Bar to Hide / Show: Reviewers, PIPELINES / BUILD CHECKS, LINKED CARDS */}
                   <div className="mt-4 pt-3 border-t border-hairline flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                      {/* Toggle 1: คนที่ต้องกด Confirm */}
+                      {/* Toggle 1: Reviewers */}
                       <button
                         type="button"
                         onClick={() =>
@@ -833,8 +857,9 @@ export default function PullRequestsView({
                         )}
                         <Users className="w-3 h-3" />
                         <span>
-                          {sections.confirm ? 'ซ่อน' : 'แสดง'} คนที่ต้องกด Confirm (
-                          {pr.reviewers.length})
+                          {sections.confirm
+                            ? t('Hide reviewers ({{count}})', { count: pr.reviewers.length })
+                            : t('Show reviewers ({{count}})', { count: pr.reviewers.length })}
                         </span>
                       </button>
 
@@ -856,8 +881,9 @@ export default function PullRequestsView({
                           <ChevronRight className="w-3.5 h-3.5" />
                         )}
                         <span>
-                          {sections.pipelines ? 'ซ่อน' : 'แสดง'} PIPELINES (
-                          {pr.pipelines.length})
+                          {sections.pipelines
+                            ? t('Hide pipelines ({{count}})', { count: pr.pipelines.length })
+                            : t('Show pipelines ({{count}})', { count: pr.pipelines.length })}
                         </span>
                       </button>
 
@@ -880,8 +906,13 @@ export default function PullRequestsView({
                             <ChevronRight className="w-3.5 h-3.5" />
                           )}
                           <span>
-                            {sections.cards ? 'ซ่อน' : 'แสดง'} LINKED CARDS (
-                            {pr.linkedWorkItems.length})
+                            {sections.cards
+                              ? t('Hide linked cards ({{count}})', {
+                                  count: pr.linkedWorkItems.length,
+                                })
+                              : t('Show linked cards ({{count}})', {
+                                  count: pr.linkedWorkItems.length,
+                                })}
                           </span>
                         </button>
                       )}
@@ -894,11 +925,11 @@ export default function PullRequestsView({
                       }
                       className="text-caption-mono text-link hover:underline inline-flex items-center gap-1"
                     >
-                      {isAnySectionOpen ? 'ซ่อนทั้งหมด' : 'แสดงทั้งหมด'}
+                      {isAnySectionOpen ? t('Hide all') : t('Show all')}
                     </button>
                   </div>
 
-                  {/* Collapsible Grid: 1) Reviewers Needed to Confirm & 2) Pipelines / Build Runs */}
+                  {/* Collapsible Grid: 1) Reviewers & 2) Pipelines / Build Runs */}
                   {(sections.confirm || sections.pipelines) && (
                     <div
                       className={`mt-3 grid grid-cols-1 ${
@@ -907,20 +938,22 @@ export default function PullRequestsView({
                           : ''
                       } gap-3 sm:gap-4`}
                     >
-                      {/* Column 1: Who Needs to Confirm (Reviewers) */}
+                      {/* Column 1: Reviewers */}
                       {sections.confirm && (
                         <div className="bg-canvas-soft/60 rounded-sm p-3 sm:p-3.5 border border-hairline">
                           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                             <span className="text-caption-mono uppercase text-body flex items-center gap-1.5 font-medium">
                               <Users className="w-3.5 h-3.5 text-ink" />
                               <span>
-                                คนที่ต้องกด Confirm ({pr.reviewers.length})
+                                {t('REVIEWERS ({{count}})', { count: pr.reviewers.length })}
                               </span>
                             </span>
                             <div className="flex items-center gap-2">
                               {pr.pendingReviewers.length > 0 && (
                                 <span className="text-caption-mono text-warning-deep font-medium">
-                                  ยังไม่ได้กด {pr.pendingReviewers.length} คน
+                                  {t('{{count}} pending', {
+                                    count: pr.pendingReviewers.length,
+                                  })}
                                 </span>
                               )}
                               <button
@@ -930,15 +963,16 @@ export default function PullRequestsView({
                                 }
                                 className="text-caption-mono text-mute hover:text-ink"
                               >
-                                ซ่อน
+                                {t('Hide')}
                               </button>
                             </div>
                           </div>
 
                           {pr.reviewers.length === 0 ? (
                             <div className="text-caption text-mute">
-                              ยังไม่ได้ระบุชื่อ Reviewer ใน PR นี้ (ต้องการอย่างน้อย{' '}
-                              {pr.minimumApproverCount} คนกด Approve)
+                              {t('No reviewers assigned yet (requires at least {{min}} approval(s))', {
+                                min: pr.minimumApproverCount,
+                              })}
                             </div>
                           ) : (
                             <div className="flex flex-wrap gap-1.5 sm:gap-2">
@@ -958,7 +992,9 @@ export default function PullRequestsView({
                         <div className="bg-canvas-soft/60 rounded-sm p-3 sm:p-3.5 border border-hairline">
                           <div className="flex items-center justify-between mb-2">
                             <span className="text-caption-mono uppercase text-body font-medium">
-                              PIPELINES / BUILD CHECKS ({pr.pipelines.length})
+                              {t('PIPELINES / BUILD CHECKS ({{count}})', {
+                                count: pr.pipelines.length,
+                              })}
                             </span>
                             <button
                               type="button"
@@ -967,32 +1003,32 @@ export default function PullRequestsView({
                               }
                               className="text-caption-mono text-mute hover:text-ink"
                             >
-                              ซ่อน
+                              {t('Hide')}
                             </button>
                           </div>
 
                           {pr.pipelines.length === 0 ? (
                             <div className="text-caption text-mute">
-                              ไม่มี Pipeline หรือ Build Policy ที่ผูกกับ PR นี้
+                              {t('No pipelines or build policies linked to this PR')}
                             </div>
                           ) : (
                             <div className="space-y-2">
                               {pr.pipelines.map((pl) => {
                                 let badgeStyle =
                                   'bg-canvas border-hairline text-body';
-                                let stateLabel = '⏳ รอคิวรัน (Queued)';
+                                let stateLabel = t('⏳ Queued');
                                 if (pl.state === 'failed') {
                                   badgeStyle =
                                     'bg-error-soft text-error-deep border-error/40';
-                                  stateLabel = '💥 ระเบิด / ไม่ผ่าน';
+                                  stateLabel = t('💥 Failed');
                                 } else if (pl.state === 'passed') {
                                   badgeStyle =
                                     'bg-success-soft text-success-deep border-success/30';
-                                  stateLabel = '✅ รันผ่าน';
+                                  stateLabel = t('✅ Passed');
                                 } else if (pl.state === 'running') {
                                   badgeStyle =
                                     'bg-warning-soft text-warning-deep border-warning/30';
-                                  stateLabel = '⏳ กำลังรัน';
+                                  stateLabel = t('⏳ Running');
                                 }
 
                                 return (
@@ -1023,7 +1059,7 @@ export default function PullRequestsView({
                                         rel="noreferrer"
                                         className="font-mono text-[11px] text-link hover:underline shrink-0 inline-flex items-center gap-1 self-end sm:self-auto"
                                       >
-                                        <span>ดู Pipeline</span>
+                                        <span>{t('View pipeline')}</span>
                                         <ExternalLink className="w-3 h-3" />
                                       </a>
                                     )}
@@ -1042,7 +1078,9 @@ export default function PullRequestsView({
                     <div className="mt-3 p-3 rounded-sm bg-canvas-soft/60 border border-hairline flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
                         <span className="text-caption-mono uppercase text-mute font-medium">
-                          LINKED CARDS ({pr.linkedWorkItems.length}):
+                          {t('LINKED CARDS ({{count}}):', {
+                            count: pr.linkedWorkItems.length,
+                          })}
                         </span>
                         {pr.linkedWorkItems.map((wi) => {
                           const isCardDraft = Boolean(
@@ -1072,7 +1110,7 @@ export default function PullRequestsView({
                               </span>
                               {isCardDraft && (
                                 <span className="px-1.5 py-0.2 rounded-full bg-warning text-white font-mono text-[9px] font-semibold uppercase shrink-0">
-                                  DRAFT
+                                  {t('DRAFT')}
                                 </span>
                               )}
                             </a>
@@ -1084,7 +1122,7 @@ export default function PullRequestsView({
                         onClick={() => togglePrSection(pr.pullRequestId, 'cards')}
                         className="text-caption-mono text-mute hover:text-ink"
                       >
-                        ซ่อน
+                        {t('Hide')}
                       </button>
                     </div>
                   )}

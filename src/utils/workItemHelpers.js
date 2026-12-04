@@ -1,3 +1,5 @@
+import { translate, getIntlLocale } from '../i18n/index.jsx';
+
 export const DONE_STATES = new Set(['Done', 'Closed', 'Resolved', 'Completed']);
 export const REVIEW_STATES = new Set(['Code Review', 'In Review']);
 export const ACTIVE_STATES = new Set([
@@ -232,11 +234,11 @@ export function isExecuteTestTask(item) {
     return true;
   }
 
-  // 5. Thai test terms: ทดสอบ, เทสระบบ, รันเทส
+  // 5. Localized test keywords (Thai)
   if (
-    title.includes('ทดสอบ') ||
-    title.includes('รันเทส') ||
-    title.includes('เทสระบบ')
+    title.includes('\u0e17\u0e14\u0e2a\u0e2d\u0e1a') ||
+    title.includes('\u0e23\u0e31\u0e19\u0e40\u0e17\u0e2a') ||
+    title.includes('\u0e40\u0e17\u0e2a\u0e23\u0e30\u0e1a\u0e1a')
   ) {
     return true;
   }
@@ -312,10 +314,10 @@ export function isIncompleteTaskOrBug(item) {
 export function getIncompleteReasons(item) {
   const reasons = [];
   if (!item.assignedTo?.name || item.assignedTo.name === 'Unassigned') {
-    reasons.push('ไม่มีผู้รับผิดชอบ');
+    reasons.push(translate('Unassigned'));
   }
   if (!(Number(item.plannedEffort) > 0)) {
-    reasons.push('0h Effort');
+    reasons.push(translate('0h Effort'));
   }
   return reasons;
 }
@@ -350,7 +352,7 @@ export function formatDateShort(dateStr) {
   if (!dateStr) return '—';
   const d = new Date(dateStr);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('th-TH', {
+  return d.toLocaleDateString(getIntlLocale(), {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -361,7 +363,7 @@ export function formatShortDate(dateKey) {
   if (!dateKey) return '—';
   const d = new Date(`${dateKey}T00:00:00`);
   if (Number.isNaN(d.getTime())) return dateKey;
-  return d.toLocaleDateString('th-TH', {
+  return d.toLocaleDateString(getIntlLocale(), {
     day: '2-digit',
     month: 'short',
   });

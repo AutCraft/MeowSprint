@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 
 // Tab strip with a pill indicator that slides smoothly to the active tab.
+// Supports optional `isAi: true` tabs with subtle gradient text (idle) and animated AI pill (active).
 export default function SlidingTabs({
   tabs,
   activeId,
@@ -12,7 +13,9 @@ export default function SlidingTabs({
   const containerRef = useRef(null);
   const tabRefs = useRef({});
   const [pill, setPill] = useState(null);
-  const labelsKey = tabs.map((t) => t.label).join('|');
+  const labelsKey = tabs.map((t) => `${t.label}:${t.isAi ? 1 : 0}`).join('|');
+  const activeTabObj = tabs.find((t) => t.id === activeId);
+  const isActiveAi = Boolean(activeTabObj?.isAi);
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -34,8 +37,10 @@ export default function SlidingTabs({
     });
     const ro = new ResizeObserver(measure);
     if (containerRef.current) ro.observe(containerRef.current);
+    const activeEl = tabRefs.current[activeId];
+    if (activeEl) ro.observe(activeEl);
     return () => ro.disconnect();
-  }, [activeId, labelsKey]);
+  }, [activeId, labelsKey, className, tabClassName]);
 
   return (
     <div ref={containerRef} className={`relative ${className}`}>
@@ -48,12 +53,33 @@ export default function SlidingTabs({
               onAnimationComplete?.(activeId);
             }
           }}
-          className="absolute rounded-pill-sm bg-primary shadow-level-1 transition-[left,width] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] pointer-events-none"
+          className={`absolute rounded-pill-sm transition-[left,width,background,box-shadow] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] pointer-events-none ${
+            isActiveAi ? 'ai-tab-pill-active' : 'bg-primary shadow-level-1'
+          }`}
           style={pill}
         />
       )}
       {tabs.map((tab) => {
         const active = tab.id === activeId;
+        const isAi = Boolean(tab.isAi);
+
+        if (isAi) {
+          return (
+            <button
+              key={tab.id}
+              ref={(el) => (tabRefs.current[tab.id] = el)}
+              onClick={() => onChange(tab.id)}
+              className={`relative z-10 rounded-pill-sm whitespace-nowrap shrink-0 font-medium transition-colors duration-250 ${
+                active ? 'text-white' : ''
+              } ${tabClassName}`}
+            >
+              <span className={active ? 'text-white' : 'ai-tab-label-gradient'}>
+                {tab.label}
+              </span>
+            </button>
+          );
+        }
+
         return (
           <button
             key={tab.id}

@@ -401,3 +401,49 @@
   transform-origin: bottom center;
   animation: barGrowY 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
+/* Special AI Tab Styling (Card Studio — matches MeowSprint mesh gradient palette) */
+@keyframes aiGradientFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.ai-tab-pill-active {
+  background: linear-gradient(115deg, #0070f3 0%, #7928ca 48%, #eb367f 85%, #0070f3 100%);
+  background-size: 220% 220%;
+  animation: aiGradientFlow 6s ease infinite;
+  box-shadow:
+    0 2px 14px -2px rgba(121, 40, 202, 0.48),
+    0 0 0 1px rgba(255, 255, 255, 0.16) inset;
+}
+
+.ai-tab-label-gradient {
+  background: linear-gradient(95deg, #0070f3 0%, #7928ca 52%, #eb367f 100%);
+  background-size: 180% 180%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: aiGradientFlow 6s ease infinite;
+}
+
+.dark .ai-tab-label-gradient {
+  background: linear-gradient(95deg, #60a0f0 0%, #c084fc 52%, #50e3c2 100%);
+  background-size: 180% 180%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-tab-pill-active,
+  .ai-tab-label-gradient {
+    animation: none;
+  }
+}

@@ -16,8 +16,11 @@ import {
   Loader2,
   ShieldCheck,
   Save,
+  Globe,
 } from 'lucide-react';
 import { toDateKey } from '../utils/workItemHelpers.js';
+import { useI18n, translate } from '../i18n/index.jsx';
+import LanguageFlag from './LanguageFlag.jsx';
 
 const AI_CONSENT_STORAGE = 'meowsprint_ai_privacy_consent_v1';
 
@@ -36,7 +39,7 @@ function parseIcsHolidays(content) {
     const sumMatch = ev.match(/SUMMARY(?:;[^:]*)?:([^\r\n]+)/i);
     const name = sumMatch
       ? sumMatch[1].replace(/\\,/g, ',').replace(/\\n/g, ' ').trim()
-      : 'วันหยุด';
+      : translate('Holiday');
     results.push({ date, name });
   }
   return dedupeHolidays(results);
@@ -52,18 +55,18 @@ function parseJsonHolidays(content) {
     if (Array.isArray(parsed)) {
       for (const item of parsed) {
         if (typeof item === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.trim())) {
-          results.push({ date: item.trim(), name: 'วันหยุด' });
+          results.push({ date: item.trim(), name: translate('Holiday') });
         } else if (item && typeof item === 'object' && item.date) {
           const d = String(item.date).trim().slice(0, 10);
           if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
-            results.push({ date: d, name: String(item.name || item.title || 'วันหยุด').trim() });
+            results.push({ date: d, name: String(item.name || item.title || translate('Holiday')).trim() });
           }
         }
       }
     } else if (parsed && typeof parsed === 'object') {
       for (const [k, v] of Object.entries(parsed)) {
         if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v) {
-          results.push({ date: k, name: typeof v === 'string' ? v : 'วันหยุด' });
+          results.push({ date: k, name: typeof v === 'string' ? v : translate('Holiday') });
         }
       }
     }
@@ -80,7 +83,7 @@ function dedupeHolidays(list) {
     if (!map.has(item.date)) {
       map.set(item.date, {
         date: item.date,
-        name: String(item.name || 'วันหยุด').trim() || 'วันหยุด',
+        name: String(item.name || translate('Holiday')).trim() || translate('Holiday'),
         selected: true,
       });
     }
@@ -114,23 +117,6 @@ function extractJsonArrayFromAiReply(replyText) {
   return [];
 }
 
-const MONTH_NAMES_TH = [
-  'มกราคม',
-  'กุมภาพันธ์',
-  'มีนาคม',
-  'เมษายน',
-  'พฤษภาคม',
-  'มิถุนายน',
-  'กรกฎาคม',
-  'สิงหาคม',
-  'กันยายน',
-  'ตุลาคม',
-  'พฤศจิกายน',
-  'ธันวาคม',
-];
-
-const WEEKDAY_NAMES_TH = ['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.', 'อา.'];
-
 export default function ConfigModal({
   isOpen = true,
   onClose,
@@ -141,6 +127,7 @@ export default function ConfigModal({
   defaultHoursPerDay = 6,
   onChangeDefaultHours,
 }) {
+  const { t, intlLocale, lang, setLang, languages } = useI18n();
   const [currentMonthDate, setCurrentMonthDate] = useState(() => new Date());
   const [customHolidayTitle, setCustomHolidayTitle] = useState('');
   const [activeDateKey, setActiveDateKey] = useState(null);
@@ -175,19 +162,19 @@ export default function ConfigModal({
   const runAiHolidayExtraction = async (rawText, attachment = null) => {
     const cleanText = String(rawText || '').trim();
     if (!cleanText && !attachment) {
-      setImportError('กรุณาอัปโหลดไฟล์หรือวางข้อความรายการวันหยุดก่อนครับ');
+      setImportError(t('Please upload a file or paste a holiday list first.'));
       return;
     }
     setImportLoading(true);
     setImportError('');
     try {
       const currentYear = new Date().getFullYear();
-      const systemInstruction = `You are a holiday date extractor. Extract all public/company holidays from the user's text, image, or PDF document (in ANY language: Thai, English, Japanese, Chinese, etc.).
+      const systemInstruction = `You are a holiday date extractor. Extract all public/company holidays from the user's text, image, or PDF document (in ANY language: English, Thai, Japanese, Chinese, French, etc.).
 Rules:
-1. Convert Buddhist Era years (พ.ศ., e.g. 2569) to Gregorian (ค.ศ., subtract 543 -> 2026). If no year is specified, assume ${currentYear}.
+1. Convert Buddhist Era years (e.g. 2569) to Gregorian (subtract 543 -> 2026). If no year is specified, assume ${currentYear}.
 2. Return ONLY a valid JSON array of objects with exact keys "date" (YYYY-MM-DD) and "name" (short holiday name in its original language).
 3. Do NOT include any explanation, markdown, or extra text — ONLY the JSON array.
-Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"date":"2026-04-14","name":"วันสงกรานต์"}]`;
+Example: [{"date":"2026-01-01","name":"New Year's Day"},{"date":"2026-05-01","name":"Labor Day"}]`;
 
       const res = await fetch('/api/ai-chat', {
         method: 'POST',
@@ -198,22 +185,22 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
           messages: [],
           userPrompt:
             cleanText.slice(0, 12000) ||
-            `กรุณาอ่านไฟล์ "${attachment?.name || 'document'}" นี้แล้วแกะรายการวันหยุดทั้งหมดออกมาเป็น JSON array`,
+            `Extract all holiday dates from the attached file "${attachment?.name || 'document'}" and return them as a JSON array.`,
           ...(attachment ? { attachment } : {}),
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'ไม่สามารถเรียกใช้งาน AI ได้ กรุณาตรวจสอบการตั้งค่า AI ใน .env');
+        throw new Error(data?.error || t('Unable to reach the AI service. Please check your AI configuration in .env.'));
       }
       const extracted = extractJsonArrayFromAiReply(data?.reply || '');
       if (extracted.length === 0) {
-        setImportError('AI ไม่พบวันที่วันหยุดในไฟล์/ข้อความนี้ ลองตรวจสอบไฟล์แล้วลองใหม่อีกครั้งครับ');
+        setImportError(t('AI could not find any holiday dates in this file or text. Please verify and try again.'));
       } else {
         setPreviewHolidays(extracted);
       }
     } catch (err) {
-      setImportError(err.message || 'เกิดข้อผิดพลาดในการให้ AI แกะวันหยุด');
+      setImportError(err.message || t('Failed to extract holidays using AI.'));
     } finally {
       setImportLoading(false);
     }
@@ -227,7 +214,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
         const commaIdx = result.indexOf(',');
         resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
       };
-      reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์ได้'));
+      reader.onerror = () => reject(new Error(t('Unable to read the file.')));
       reader.readAsDataURL(file);
     });
 
@@ -242,7 +229,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
         const text = await file.text();
         const parsed = parseIcsHolidays(text);
         if (parsed.length === 0) {
-          setImportError('ไม่พบรายการวันหยุดในไฟล์ .ics นี้');
+          setImportError(t('No holidays found in this .ics file.'));
         } else {
           setPreviewHolidays(parsed);
         }
@@ -252,7 +239,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
         const text = await file.text();
         const parsed = parseJsonHolidays(text);
         if (parsed.length === 0) {
-          setImportError('ไม่พบรายการวันหยุดในไฟล์ .json นี้ (รองรับรูปแบบ YYYY-MM-DD)');
+          setImportError(t('No holidays found in this .json file (supports YYYY-MM-DD format).'));
         } else {
           setPreviewHolidays(parsed);
         }
@@ -267,11 +254,11 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
 
       if (isImage || isPdf) {
         if (!hasAiConsent) {
-          setImportError('ไฟล์รูปภาพ / PDF ต้องเปิดใช้งาน AI ก่อน (กดยืนยันใน AI Chat) ครับ');
+          setImportError(t('Image / PDF files require AI to be enabled first (accept consent in AI Chat).'));
           return;
         }
         if (file.size > 8 * 1024 * 1024) {
-          setImportError('ไฟล์มีขนาดใหญ่เกิน 8 MB กรุณาย่อขนาดไฟล์ก่อนอัปโหลดครับ');
+          setImportError(t('File exceeds 8 MB. Please reduce the file size before uploading.'));
           return;
         }
         const base64 = await readFileAsBase64(file);
@@ -290,10 +277,10 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
         const text = await file.text();
         await runAiHolidayExtraction(text);
       } else {
-        setImportError('ไฟล์ .txt / .csv ต้องเปิดใช้งาน AI ก่อน (กดยืนยันใน AI Chat) หรือใช้ไฟล์ .ics / .json แทนครับ');
+        setImportError(t('.txt / .csv files require AI to be enabled first (accept consent in AI Chat), or use .ics / .json instead.'));
       }
     } catch (err) {
-      setImportError(err.message || 'ไม่สามารถอ่านไฟล์ได้');
+      setImportError(err.message || t('Unable to read the file.'));
     }
   };
 
@@ -322,6 +309,27 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
 
   const year = currentMonthDate.getFullYear();
   const month = currentMonthDate.getMonth();
+
+  const monthYearLabel = useMemo(() => {
+    try {
+      return new Intl.DateTimeFormat(intlLocale, {
+        month: 'long',
+        year: 'numeric',
+      }).format(new Date(year, month, 1));
+    } catch {
+      return `${year}-${String(month + 1).padStart(2, '0')}`;
+    }
+  }, [intlLocale, year, month]);
+
+  const weekdayLabels = useMemo(() => {
+    // Jan 1, 2024 is a Monday
+    try {
+      const fmt = new Intl.DateTimeFormat(intlLocale, { weekday: 'short' });
+      return Array.from({ length: 7 }, (_, i) => fmt.format(new Date(2024, 0, 1 + i)));
+    } catch {
+      return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    }
+  }, [intlLocale]);
 
   const handlePrevMonth = () => {
     setCurrentMonthDate(new Date(year, month - 1, 1));
@@ -383,7 +391,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
           typeof customHolidaysMap?.[key] === 'string'
             ? customHolidaysMap[key]
             : isCustomHoliday
-            ? 'วันหยุดของทีม'
+            ? t('Team Holiday')
             : null,
       });
     }
@@ -402,7 +410,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
     }
 
     return days;
-  }, [year, month, customHolidaysMap]);
+  }, [year, month, customHolidaysMap, t]);
 
   // List of all active custom holidays across all months
   const allCustomHolidaysList = useMemo(() => {
@@ -410,10 +418,10 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
       .filter(([_, val]) => Boolean(val))
       .map(([key, val]) => ({
         key,
-        name: typeof val === 'string' ? val : 'วันหยุดของทีม',
+        name: typeof val === 'string' ? val : t('Team Holiday'),
       }))
       .sort((a, b) => a.key.localeCompare(b.key));
-  }, [customHolidaysMap]);
+  }, [customHolidaysMap, t]);
 
   if (isOpen === false) return null;
 
@@ -434,10 +442,10 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
             </div>
             <div>
               <h2 className="text-body-md-strong text-ink">
-                ตั้งค่าปฏิทินวันหยุด & ประสิทธิภาพทีม (Config)
+                {t('Settings & Holiday Calendar')}
               </h2>
               <p className="text-caption text-body">
-                คลิกที่วันที่ในปฏิทินเพื่อเพิ่ม/ยกเลิกวันหยุด ระบบจะจดจำและคำนวณชั่วโมง Sprint อัตโนมัติ
+                {t('Click any date on the calendar to add or remove a holiday. Sprint hours are recalculated automatically.')}
               </p>
             </div>
           </div>
@@ -446,7 +454,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-xs text-mute hover:text-ink hover:bg-canvas-soft border border-hairline shrink-0"
-            title="ปิดหน้าต่าง (Esc)"
+            title={t('Close (Esc)')}
           >
             <X className="w-5 h-5" />
           </button>
@@ -454,16 +462,54 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
 
         {/* Scrollable Content */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-6">
+          {/* Language Selector */}
+          <div className="p-3.5 sm:p-4 rounded-md bg-canvas-soft border border-hairline flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Globe className="w-4 h-4 text-link shrink-0" />
+              <div>
+                <span className="text-body-sm-strong text-ink block">
+                  {t('Language')}
+                </span>
+                <span className="text-caption text-mute">
+                  {t('Choose the display language for the interface and AI responses')}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {languages.map((item) => {
+                const isActive = lang === item.code;
+                return (
+                  <button
+                    key={item.code}
+                    type="button"
+                    onClick={() => setLang(item.code)}
+                    title={item.nativeLabel}
+                    aria-pressed={isActive}
+                    className={`pl-2 pr-3 py-1.5 rounded-full text-caption-mono font-medium inline-flex items-center gap-2 transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-primary text-on-primary border border-ink shadow-xs'
+                        : 'bg-canvas text-body border border-hairline hover:bg-canvas-soft hover:text-ink'
+                    }`}
+                  >
+                    <LanguageFlag code={item.code} size={20} />
+                    <span>{item.nativeLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Working Hours Setting */}
           <div className="p-3.5 sm:p-4 rounded-md bg-canvas-soft border border-hairline flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <Clock className="w-4 h-4 text-link" />
               <div>
                 <span className="text-body-sm-strong text-ink block">
-                  ชั่วโมงการทำงานมาตรฐานต่อวัน (Default Daily Capacity)
+                  {t('Default Daily Capacity')}
                 </span>
                 <span className="text-caption text-mute">
-                  ใช้คำนวณชั่วโมงต่อวันสำหรับสมาชิกทีมทุกคน (มาตรฐานคือ 6 ชม./วัน)
+                  {t('Used to calculate daily working hours for team members (default is 6h/day)')}
                 </span>
               </div>
             </div>
@@ -480,7 +526,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                       : 'bg-canvas text-ink border-hairline hover:bg-canvas-soft-2'
                   }`}
                 >
-                  {hrs}h / วัน
+                  {t('{{hours}}h / day', { hours: hrs })}
                 </button>
               ))}
             </div>
@@ -492,14 +538,14 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-hairline">
               <div className="flex items-center gap-3">
                 <span className="text-display-xs text-ink font-mono font-bold">
-                  {MONTH_NAMES_TH[month]} {year + 543} ({year})
+                  {monthYearLabel}
                 </span>
                 <button
                   type="button"
                   onClick={handleCurrentMonth}
                   className="px-2 py-0.5 rounded-xs text-[11px] font-mono bg-canvas-soft hover:bg-canvas-soft-2 border border-hairline text-ink"
                 >
-                  วันนี้
+                  {t('Today')}
                 </button>
               </div>
 
@@ -508,7 +554,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                   type="button"
                   onClick={handlePrevMonth}
                   className="p-1.5 rounded-xs bg-canvas hover:bg-canvas-soft border border-hairline text-mute hover:text-ink"
-                  title="เดือนก่อนหน้า"
+                  title={t('Previous month')}
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -516,7 +562,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                   type="button"
                   onClick={handleNextMonth}
                   className="p-1.5 rounded-xs bg-canvas hover:bg-canvas-soft border border-hairline text-mute hover:text-ink"
-                  title="เดือนถัดไป"
+                  title={t('Next month')}
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -525,9 +571,9 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
 
             {/* 7-Day Grid Headers */}
             <div className="grid grid-cols-7 gap-1 text-center font-mono text-[11px] uppercase text-mute pb-1">
-              {WEEKDAY_NAMES_TH.map((w, idx) => (
+              {weekdayLabels.map((w, idx) => (
                 <div
-                  key={w}
+                  key={`${w}-${idx}`}
                   className={idx >= 5 ? 'text-error-deep/70 font-medium' : ''}
                 >
                   {w}
@@ -557,12 +603,12 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                             type="button"
                             onClick={() => {
                               const trimmed = customHolidayTitle.trim();
-                              onToggleHolidayDate?.(d.key, trimmed || 'วันหยุด');
+                              onToggleHolidayDate?.(d.key, trimmed || t('Holiday'));
                               setActiveDateKey(null);
                               setCustomHolidayTitle('');
                             }}
                             className="p-0.5 rounded-xs bg-canvas text-success hover:bg-success hover:text-white border border-success/40 transition-colors"
-                            title="บันทึกโน้ตวันหยุด"
+                            title={t('Save holiday note')}
                           >
                             <Save className="w-3 h-3" />
                           </button>
@@ -574,7 +620,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                               setCustomHolidayTitle('');
                             }}
                             className="p-0.5 rounded-xs bg-canvas text-error-deep hover:bg-error hover:text-white border border-error/30"
-                            title="ยกเลิกวันหยุดวันนี้"
+                            title={t('Remove holiday')}
                           >
                             <X className="w-3 h-3" />
                           </button>
@@ -588,7 +634,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                           if (e.key === 'Enter') {
                             e.preventDefault();
                             const trimmed = customHolidayTitle.trim();
-                            onToggleHolidayDate?.(d.key, trimmed || 'วันหยุด');
+                            onToggleHolidayDate?.(d.key, trimmed || t('Holiday'));
                             setActiveDateKey(null);
                             setCustomHolidayTitle('');
                           } else if (e.key === 'Escape') {
@@ -612,18 +658,19 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                     onClick={() => {
                       if (!d.isCurrentMonth) return;
                       if (!isHoliday && onToggleHolidayDate) {
-                        onToggleHolidayDate(d.key, 'วันหยุด');
+                        onToggleHolidayDate(d.key, t('Holiday'));
                       }
                       setActiveDateKey(d.key);
+                      const existing = typeof customHolidaysMap?.[d.key] === 'string'
+                        ? customHolidaysMap[d.key].trim()
+                        : '';
                       setCustomHolidayTitle(
-                        typeof customHolidaysMap?.[d.key] === 'string' &&
-                          customHolidaysMap[d.key].trim() &&
-                          customHolidaysMap[d.key].trim() !== 'วันหยุด'
+                        existing && existing !== t('Holiday') && existing !== 'Holiday'
                           ? customHolidaysMap[d.key]
                           : ''
                       );
                     }}
-                    title={isHoliday ? d.holidayName || 'วันหยุด' : d.key}
+                    title={isHoliday ? d.holidayName || t('Holiday') : d.key}
                     className={`min-h-[52px] sm:min-h-[64px] p-1 sm:p-1.5 rounded-sm border text-left flex flex-col justify-between transition-all ${
                       !d.isCurrentMonth
                         ? 'opacity-30 bg-canvas-soft/30 border-transparent cursor-default'
@@ -656,14 +703,14 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                         <span className="text-error-deep font-medium truncate block">
                           {typeof customHolidaysMap?.[d.key] === 'string' && customHolidaysMap[d.key].trim()
                             ? customHolidaysMap[d.key]
-                            : 'วันหยุด'}
+                            : t('Holiday')}
                         </span>
                       ) : d.isToday ? (
                         <span className="text-link-deep font-semibold truncate block">
-                          วันนี้
+                          {t('Today')}
                         </span>
                       ) : d.isWeekend ? (
-                        <span className="text-mute truncate block">ส.-อา.</span>
+                        <span className="text-mute truncate block">{t('Weekend')}</span>
                       ) : null}
                     </div>
                   </button>
@@ -675,15 +722,15 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
               <div className="flex items-center gap-3">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-xs bg-error-soft border border-error/50" />
-                  <span>วันหยุดที่กำหนด (Holiday)</span>
+                  <span>{t('Custom Holiday')}</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-xs bg-canvas border border-ink" />
-                  <span>วันนี้ (Today)</span>
+                  <span>{t('Today')}</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-xs bg-canvas-soft border border-hairline" />
-                  <span>วันหยุดเสาร์-อาทิตย์</span>
+                  <span>{t('Weekend')}</span>
                 </span>
               </div>
             </div>
@@ -695,12 +742,12 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
               <div>
                 <h3 className="text-body-sm-strong text-ink flex items-center gap-1.5">
                   <Upload className="w-4 h-4 text-link" />
-                  <span>นำเข้าวันหยุดจากไฟล์ (Import Holidays)</span>
+                  <span>{t('Import Holidays')}</span>
                 </h3>
                 <p className="text-caption text-mute mt-0.5">
                   {hasAiConsent
-                    ? 'รองรับไฟล์ปฏิทิน (.ics, .json) และรูปภาพ / PDF / ข้อความทุกภาษา (.png, .jpg, .pdf, .csv, .txt) ด้วย AI'
-                    : 'รองรับไฟล์ปฏิทินมาตรฐาน (.ics จาก Google Calendar / Outlook, .json)'}
+                    ? t('Supports calendar files (.ics, .json) and images / PDF / text in any language (.png, .jpg, .pdf, .csv, .txt) via AI')
+                    : t('Supports standard calendar files (.ics from Google Calendar / Outlook, .json)')}
                 </p>
               </div>
               <div>
@@ -728,8 +775,8 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                   )}
                   <span>
                     {hasAiConsent
-                      ? 'อัปโหลดไฟล์ / รูปภาพ / PDF'
-                      : 'อัปโหลดไฟล์ (.ics / .json)'}
+                      ? t('Upload File / Image / PDF')
+                      : t('Upload File (.ics / .json)')}
                   </span>
                 </button>
               </div>
@@ -738,16 +785,16 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
             {/* Collapsible JSON Format Example */}
             <details className="text-caption text-mute">
               <summary className="cursor-pointer select-none hover:text-ink font-mono text-[11px] inline-flex items-center gap-1">
-                <span>ดูตัวอย่างรูปแบบไฟล์ .json ที่รองรับ</span>
+                <span>{t('View supported .json format examples')}</span>
               </summary>
               <pre className="mt-2 p-2.5 rounded-sm bg-canvas-soft border border-hairline font-mono text-[11px] text-ink overflow-x-auto leading-relaxed">
 {`[
-  { "date": "2026-04-13", "name": "วันสงกรานต์" },
-  { "date": "2026-05-01", "name": "วันแรงงาน" }
+  { "date": "2026-01-01", "name": "New Year's Day" },
+  { "date": "2026-05-01", "name": "Labor Day" }
 ]`}
               </pre>
               <div className="mt-1 text-[11px] text-mute font-mono">
-                * หรือแบบย่อ: ["2026-04-13", "2026-05-01"] หรือ {'{ "2026-04-13": "วันสงกรานต์" }'}
+                {t('* Shorthand formats also supported: ["2026-01-01", "2026-05-01"] or { "2026-01-01": "New Year\'s Day" }')}
               </div>
             </details>
 
@@ -757,14 +804,14 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-caption-mono text-violet-deep font-medium inline-flex items-center gap-1">
                     <Sparkles className="w-3.5 h-3.5" />
-                    หรือวางข้อความประกาศวันหยุดทุกภาษา
+                    {t('Or paste a holiday announcement in any language')}
                   </span>
                 </div>
                 <textarea
                   value={pasteText}
                   onChange={(e) => setPasteText(e.target.value)}
                   rows={2}
-                  placeholder="เช่น 13-15 เม.ย. 2569 วันสงกรานต์, 1 พ.ค. วันแรงงาน หรือก๊อปประกาศวันหยุดภาษาใดก็ได้มาวาง..."
+                  placeholder={t("e.g., Jan 1 2026 New Year's Day, May 1 Labor Day, or paste any holiday announcement...")}
                   className="w-full p-2.5 rounded-sm bg-canvas-soft border border-hairline text-caption text-ink placeholder:text-mute focus:outline-none focus:border-ink resize-y"
                 />
                 <div className="flex justify-end">
@@ -779,7 +826,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                     ) : (
                       <Sparkles className="w-3.5 h-3.5" />
                     )}
-                    <span>{importLoading ? 'AI กำลังแกะวันหยุด...' : 'ให้ AI แกะวันหยุด'}</span>
+                    <span>{importLoading ? t('Extracting holidays...') : t('Extract with AI')}</span>
                   </button>
                 </div>
               </div>
@@ -787,7 +834,8 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
               <div className="p-2.5 rounded-sm bg-canvas-soft border border-hairline text-caption text-mute flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-mute shrink-0" />
                 <span>
-                  หากต้องการให้ AI ช่วยอ่านไฟล์ข้อความหรือประกาศวันหยุดทุกภาษา กรุณากดยืนยันการใช้งานใน <strong className="text-ink">AI Chat</strong> ก่อนครับ
+                  {t('To let AI extract holidays from text, images, or PDFs in any language, accept privacy consent in')}{' '}
+                  <strong className="text-ink">{t('AI Chat')}</strong>.
                 </span>
               </div>
             )}
@@ -804,7 +852,10 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-caption-mono font-semibold text-ink flex items-center gap-1.5">
                     <FileText className="w-3.5 h-3.5 text-link" />
-                    พบวันหยุด {previewHolidays.length} วัน (เลือก {previewHolidays.filter((h) => h.selected).length} วัน)
+                    {t('Found {{total}} holidays ({{selected}} selected)', {
+                      total: previewHolidays.length,
+                      selected: previewHolidays.filter((h) => h.selected).length,
+                    })}
                   </span>
                   <div className="flex items-center gap-2">
                     <button
@@ -812,7 +863,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                       onClick={() => setPreviewHolidays([])}
                       className="h-7 px-2.5 rounded-xs bg-canvas border border-hairline text-caption-mono text-mute hover:text-ink"
                     >
-                      ยกเลิก
+                      {t('Cancel')}
                     </button>
                     <button
                       type="button"
@@ -821,7 +872,11 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                       className="h-7 px-3 rounded-xs bg-primary text-on-primary hover:bg-ink/90 text-caption-mono font-medium inline-flex items-center gap-1 disabled:opacity-50"
                     >
                       <Check className="w-3.5 h-3.5" />
-                      <span>เพิ่มวันหยุดที่เลือก ({previewHolidays.filter((h) => h.selected).length})</span>
+                      <span>
+                        {t('Add selected ({{count}})', {
+                          count: previewHolidays.filter((h) => h.selected).length,
+                        })}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -861,7 +916,9 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
           <div className="p-4 sm:p-5 rounded-md bg-canvas border border-hairline space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-body-sm-strong text-ink flex items-center gap-2">
-                <span>รายการวันหยุดที่จดจำไว้ ({allCustomHolidaysList.length} วัน)</span>
+                <span>
+                  {t('Saved Holidays ({{count}})', { count: allCustomHolidaysList.length })}
+                </span>
               </h3>
 
               {allCustomHolidaysList.length > 0 && onResetCustomHolidays && (
@@ -871,14 +928,14 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                   className="px-2.5 py-1 rounded-xs bg-canvas-soft hover:bg-canvas-soft-2 border border-hairline text-caption-mono text-mute hover:text-error-deep inline-flex items-center gap-1.5 transition-colors"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>คืนค่าเริ่มต้น</span>
+                  <span>{t('Reset to default')}</span>
                 </button>
               )}
             </div>
 
             {allCustomHolidaysList.length === 0 ? (
               <div className="py-6 text-center text-caption-mono text-mute border border-dashed border-hairline rounded-sm">
-                ยังไม่มีการกำหนดวันหยุดเพิ่มเติม (คลิกที่วันที่ในปฏิทินเพื่อกำหนดวันหยุด)
+                {t('No custom holidays set yet (click any date on the calendar to add one).')}
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
@@ -898,7 +955,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
                       type="button"
                       onClick={() => onToggleHolidayDate?.(h.key, false)}
                       className="p-1 rounded-xs text-mute hover:text-error hover:bg-canvas border border-hairline shrink-0"
-                      title="ลบวันหยุดนี้"
+                      title={t('Remove this holiday')}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -917,7 +974,7 @@ Example: [{"date":"2026-04-13","name":"วันสงกรานต์"},{"dat
             className="h-9 px-5 rounded-sm bg-primary text-on-primary hover:bg-ink/90 text-body-sm-strong inline-flex items-center gap-2 transition-colors"
           >
             <Check className="w-4 h-4" />
-            <span>เสร็จสิ้น / บันทึกการตั้งค่า</span>
+            <span>{t('Done / Save Settings')}</span>
           </button>
         </div>
       </div>

@@ -1,16 +1,20 @@
 <!doctype html>
-<html lang="th">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" type="image/png" href="/src/img/Logo.png" />
     <title>MeowSprint</title>
     <script>
-      // Apply saved theme before first paint (prevents flash on reload)
+      // Apply saved theme & language before first paint (prevents flash on reload)
       try {
         var d = localStorage.getItem('theme') === 'dark';
         document.documentElement.classList.toggle('dark', d);
         document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light');
+        var l = localStorage.getItem('meowsprint_lang_v1');
+        if (l && ['en', 'th', 'zh', 'ja', 'fr'].indexOf(l) !== -1) {
+          document.documentElement.lang = l;
+        }
       } catch (e) {}
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />

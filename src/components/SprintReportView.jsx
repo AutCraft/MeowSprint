@@ -20,6 +20,7 @@ import {
 import { WorkItemTypeBadge } from './TeamScheduleView.jsx';
 import AnimatedCounter from './AnimatedCounter.jsx';
 import { copyTextToClipboard } from '../utils/auth.js';
+import { useI18n, getIntlLocale } from '../i18n/index.jsx';
 
 const DONE_STATES = new Set(['Done', 'Closed', 'Resolved', 'Completed']);
 const ACTIVE_STATES = new Set([
@@ -44,11 +45,11 @@ function formatNumber(n) {
   return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '');
 }
 
-function formatDateShort(dateStr) {
+function formatDateShort(dateStr, locale) {
   if (!dateStr) return '—';
   const d = new Date(dateStr);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('th-TH', {
+  return d.toLocaleDateString(locale || getIntlLocale(), {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -88,7 +89,8 @@ function buildSprintBurndown(
   iterationObj,
   sprintItems = [],
   sprintDaysOff = [],
-  todayKey
+  todayKey,
+  locale
 ) {
   let startStr = iterationObj?.startDate;
   let endStr = iterationObj?.finishDate;
@@ -148,14 +150,15 @@ function buildSprintBurndown(
     const isHoliday = Boolean(matchedHoliday);
     const isWorkingDay = !isWeekend && !isHoliday;
 
+    const activeLocale = locale || getIntlLocale();
     rawDays.push({
       key,
-      label: cursor.toLocaleDateString('th-TH', {
+      label: cursor.toLocaleDateString(activeLocale, {
         day: '2-digit',
         month: 'short',
       }),
       shortLabel: `/${cursor.getMonth() + 1}`,
-      weekdayShort: cursor.toLocaleDateString('th-TH', { weekday: 'short' }),
+      weekdayShort: cursor.toLocaleDateString(activeLocale, { weekday: 'short' }),
       isWeekend,
       isHoliday,
       holidayName: matchedHoliday?.name || null,
@@ -407,9 +410,10 @@ function BurndownSvgChartBlock({
   idSuffix = '',
   interactive = true,
 }) {
+  const { t } = useI18n();
   const [hoveredDayIndex, setHoveredDayIndex] = useState(null);
   const isHours = metric === 'hours';
-  const unitLabel = isHours ? 'ชม.' : 'ใบ';
+  const unitLabel = isHours ? t('h') : t('cards');
   const totalScopeVal = isHours
     ? burndownData.totalHours
     : burndownData.totalCards;
@@ -445,7 +449,9 @@ function BurndownSvgChartBlock({
         <div className="flex flex-wrap items-center gap-4">
           <div>
             <span className="text-mute">
-              งานตั้งต้น ({currentIterationObj?.name || 'ปัจจุบัน'}):{' '}
+              {t('Initial scope ({{name}}):', {
+                name: currentIterationObj?.name || t('Current'),
+              })}{' '}
             </span>
             <strong className="font-mono text-ink">
               {formatNumber(totalScopeVal)} {unitLabel}
@@ -453,7 +459,7 @@ function BurndownSvgChartBlock({
           </div>
           <span className="text-hairline-strong">•</span>
           <div>
-            <span className="text-mute">คงเหลือจริง: </span>
+            <span className="text-mute">{t('Actual remaining:')} </span>
             <strong className="font-mono text-link-deep">
               {formatNumber(latestActualVal)} {unitLabel}
             </strong>
@@ -463,13 +469,19 @@ function BurndownSvgChartBlock({
               <span className="text-hairline-strong">•</span>
               <div>
                 <span className="text-mute">
-                  เทียบกับ {compareIterationObj.name}:{' '}
+                  {t('vs {{name}}:', { name: compareIterationObj.name })}{' '}
                 </span>
                 <strong className="font-mono text-violet">
-                  คงเหลือ {formatNumber(compareLatestVal)} {unitLabel}
+                  {t('{{value}} {{unit}} remaining', {
+                    value: formatNumber(compareLatestVal),
+                    unit: unitLabel,
+                  })}
                 </strong>
                 <span className="text-mute text-xs ml-1 font-mono">
-                  (จากทั้งหมด {formatNumber(compareTotalScopeVal)} {unitLabel})
+                  {t('(of {{total}} {{unit}})', {
+                    total: formatNumber(compareTotalScopeVal),
+                    unit: unitLabel,
+                  })}
                 </span>
               </div>
               {compareDiff !== null && (
@@ -478,12 +490,17 @@ function BurndownSvgChartBlock({
                   <div>
                     {compareDiff <= 0 ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-link-bg-soft text-link-deep font-mono font-medium">
-                        ✓ งานเหลือน้อยกว่า Sprint เทียบ (
-                        {formatNumber(Math.abs(compareDiff))} {unitLabel})
+                        {t('✓ Less remaining than compare sprint ({{diff}} {{unit}})', {
+                          diff: formatNumber(Math.abs(compareDiff)),
+                          unit: unitLabel,
+                        })}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep font-mono font-medium">
-                        งานเหลือมากกว่า +{formatNumber(compareDiff)} {unitLabel}
+                        {t('More remaining +{{diff}} {{unit}}', {
+                          diff: formatNumber(compareDiff),
+                          unit: unitLabel,
+                        })}
                       </span>
                     )}
                   </div>
@@ -497,24 +514,24 @@ function BurndownSvgChartBlock({
         <div className="flex items-center gap-4 font-mono text-[11px]">
           <span className="inline-flex items-center gap-1.5 text-ink">
             <span className="w-3 h-0.5 bg-link inline-block rounded-full" />
-            <span>{currentIterationObj?.name || 'Sprint ปัจจุบัน'}</span>
+            <span>{currentIterationObj?.name || t('Current Sprint')}</span>
           </span>
           {compareIterationObj ? (
             <span className="inline-flex items-center gap-1.5 text-ink">
               <span className="w-3 h-0.5 border-t-2 border-dashed border-violet inline-block" />
               <span className="text-violet">
-                เทียบกับ {compareIterationObj.name}
+                {t('vs {{name}}', { name: compareIterationObj.name })}
               </span>
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 text-mute">
               <span className="w-3 h-0.5 border-t-2 border-dashed border-mute inline-block" />
-              <span>(ยังไม่ได้เลือก Sprint เทียบ)</span>
+              <span>{t('(No compare sprint selected)')}</span>
             </span>
           )}
           <span className="inline-flex items-center gap-1.5 text-body">
             <span className="w-2.5 h-2.5 rounded-xs bg-link/25 border border-link/50 inline-block" />
-            <span>งานที่เสร็จในวันนั้น</span>
+            <span>{t('Completed that day')}</span>
           </span>
         </div>
       </div>
@@ -534,24 +551,24 @@ function BurndownSvgChartBlock({
             </defs>
 
             {/* Horizontal Grid Lines & Y-Axis Labels */}
-            {chartGeom.yTicks.map((t, idx) => (
+            {chartGeom.yTicks.map((tick, idx) => (
               <g key={idx}>
                 <line
                   x1={chartGeom.padLeft}
-                  y1={t.y}
+                  y1={tick.y}
                   x2={chartGeom.width - chartGeom.padRight}
-                  y2={t.y}
+                  y2={tick.y}
                   stroke="currentColor"
                   className="text-hairline"
                   strokeDasharray={idx === 0 ? undefined : '3 3'}
                 />
                 <text
                   x={chartGeom.padLeft - 8}
-                  y={t.y + 4}
+                  y={tick.y + 4}
                   textAnchor="end"
                   className="fill-mute font-mono text-[10px]"
                 >
-                  {formatNumber(t.val)}
+                  {formatNumber(tick.val)}
                 </text>
               </g>
             ))}
@@ -661,9 +678,9 @@ function BurndownSvgChartBlock({
                       className="fill-mute font-mono text-[9px]"
                     >
                       {d.isToday
-                        ? 'วันนี้'
+                        ? t('Today')
                         : d.isHoliday
-                        ? 'หยุด'
+                        ? t('Off')
                         : d.weekdayShort}
                     </text>
                   )}
@@ -779,27 +796,27 @@ function BurndownSvgChartBlock({
                       </span>
                       {hd.isHoliday && (
                         <span className="px-2 py-0.5 rounded-full bg-error-soft text-error-deep font-mono text-[10px]">
-                          วันหยุด: {hd.holidayName}
+                          {t('Holiday: {{name}}', { name: hd.holidayName })}
                         </span>
                       )}
                       {hd.isWeekend && (
                         <span className="px-2 py-0.5 rounded-full bg-canvas-soft-2 text-mute font-mono text-[10px]">
-                          วันหยุดสุดสัปดาห์
+                          {t('Weekend')}
                         </span>
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-4 font-mono">
                       <span>
-                        {currentIterationObj?.name || 'Sprint ปัจจุบัน'}:{' '}
+                        {currentIterationObj?.name || t('Current Sprint')}:{' '}
                         <strong className="text-link-deep">
                           {actualVal !== null
                             ? `${formatNumber(actualVal)} ${unitLabel}`
-                            : 'ยังไม่ถึงวันนี้'}
+                            : t('Upcoming')}
                         </strong>
                       </span>
                       {compareIterationObj && (
                         <span>
-                          เทียบกับ {compareIterationObj.name}:{' '}
+                          {t('vs {{name}}:', { name: compareIterationObj.name })}{' '}
                           <strong className="text-violet">
                             {compVal !== null
                               ? `${formatNumber(compVal)} ${unitLabel}`
@@ -808,10 +825,13 @@ function BurndownSvgChartBlock({
                         </span>
                       )}
                       <span>
-                        เสร็จในวันนี้:{' '}
+                        {t('Completed today:')}{' '}
                         <strong className="text-ink">
-                          {formatNumber(doneTodayVal)} {unitLabel} (
-                          {hd.completedItemsToday.length} ใบ)
+                          {t('{{value}} {{unit}} ({{cards}} cards)', {
+                            value: formatNumber(doneTodayVal),
+                            unit: unitLabel,
+                            cards: hd.completedItemsToday.length,
+                          })}
                         </strong>
                       </span>
                     </div>
@@ -839,6 +859,7 @@ export default function SprintReportView({
   compareSprintData = null,
   onExportCsv = null,
 }) {
+  const { t, intlLocale } = useI18n();
   const [copiedType, setCopiedType] = useState(null); // 'chat' | 'md' | null
   const [showRawText, setShowRawText] = useState(false);
 
@@ -874,9 +895,10 @@ export default function SprintReportView({
       currentIterationObj,
       items,
       teamDaysOff,
-      todayKey
+      todayKey,
+      intlLocale
     );
-  }, [currentIterationObj, items, teamDaysOff, todayKey]);
+  }, [currentIterationObj, items, teamDaysOff, todayKey, intlLocale]);
 
   // Compare Sprint Burndown Data
   const compareBurndown = useMemo(() => {
@@ -885,55 +907,100 @@ export default function SprintReportView({
       compareIterationObj,
       compareSprintData.items,
       compareSprintData.teamDaysOff || [],
-      todayKey
+      todayKey,
+      intlLocale
     );
-  }, [compareIterationObj, compareSprintData, todayKey]);
+  }, [compareIterationObj, compareSprintData, todayKey, intlLocale]);
 
-  // Clean, human-friendly text for pasting into MS Teams / LINE / Email
+  // Clean, human-friendly text for pasting into MS Teams / Slack / Email
   const chatSummaryText = useMemo(() => {
     const sprintName = currentIterationObj?.name || selectedIterationPath;
-    const compareName = compareIterationObj?.name || 'Sprint ก่อนหน้า';
-    const startStr = formatDateShort(currentIterationObj?.startDate);
-    const endStr = formatDateShort(currentIterationObj?.finishDate);
+    const compareName = compareIterationObj?.name || t('Previous Sprint');
+    const startStr = formatDateShort(currentIterationObj?.startDate, intlLocale);
+    const endStr = formatDateShort(currentIterationObj?.finishDate, intlLocale);
 
     const lines = [
-      `📊 สรุปผลการดำเนินงาน ${sprintName} — ทีม ${selectedTeam}`,
-      `โปรเจกต์: ${config.project} | ช่วงเวลา: ${startStr} – ${endStr}`,
+      t('📊 Sprint Summary {{sprintName}} — Team {{team}}', {
+        sprintName,
+        team: selectedTeam,
+      }),
+      t('Project: {{project}} | Period: {{start}} – {{end}}', {
+        project: config.project,
+        start: startStr,
+        end: endStr,
+      }),
       `────────────────────────────────────`,
-      `✅ ภาพรวมความคืบหน้า:`,
-      `• การ์ดงานทั้งหมด: ${analytics.total} ใบ (เสร็จแล้ว ${analytics.doneCount} ใบ = ${analytics.completionRate}%)`,
-      `• กำลังดำเนินการ: ${analytics.activeCount} ใบ | รอดำเนินการ: ${analytics.todoCount} ใบ`,
-      `• ชั่วโมงงาน (Effort): แผน ${formatNumber(analytics.plannedEffort)} ชม. | ทำจริง ${formatNumber(analytics.actualEffort)} ชม. | คงเหลือ ${formatNumber(analytics.remainingWork)} ชม.`,
+      t('✅ Progress Overview:'),
+      t('• Total cards: {{total}} (Done {{done}} = {{rate}}%)', {
+        total: analytics.total,
+        done: analytics.doneCount,
+        rate: analytics.completionRate,
+      }),
+      t('• In Progress: {{active}} | To Do: {{todo}}', {
+        active: analytics.activeCount,
+        todo: analytics.todoCount,
+      }),
+      t('• Effort: Planned {{planned}}h | Actual {{actual}}h | Remaining {{remaining}}h', {
+        planned: formatNumber(analytics.plannedEffort),
+        actual: formatNumber(analytics.actualEffort),
+        remaining: formatNumber(analytics.remainingWork),
+      }),
       compareIterationObj
-        ? `• เทียบกับ ${compareName}: ความสำเร็จ ${analytics.completionRate}% (จาก ${compareQuickStats.pct}%) | แผนงาน ${formatNumber(analytics.plannedEffort)} ชม. (จาก ${formatNumber(compareQuickStats.planned)} ชม.)`
+        ? t(
+            '• vs {{compareName}}: Completion {{rate}}% (was {{prevRate}}%) | Planned {{planned}}h (was {{prevPlanned}}h)',
+            {
+              compareName,
+              rate: analytics.completionRate,
+              prevRate: compareQuickStats.pct,
+              planned: formatNumber(analytics.plannedEffort),
+              prevPlanned: formatNumber(compareQuickStats.planned),
+            }
+          )
         : null,
       ``,
-      `📦 สัดส่วนแยกตามประเภทการ์ด:`,
-      ...analytics.byType.map(
-        (t) =>
-          `• ${t.type}: เสร็จ ${t.done}/${t.total} ใบ (แผน ${formatNumber(t.plannedEffort)} ชม. / จริง ${formatNumber(t.actualEffort)} ชม.)`
+      t('📦 Breakdown by Work Item Type:'),
+      ...analytics.byType.map((typeRow) =>
+        t('• {{type}}: Done {{done}}/{{total}} (Planned {{planned}}h / Actual {{actual}}h)', {
+          type: typeRow.type,
+          done: typeRow.done,
+          total: typeRow.total,
+          planned: formatNumber(typeRow.plannedEffort),
+          actual: formatNumber(typeRow.actualEffort),
+        })
       ),
       ``,
-      `🎯 Product Backlog Items (PBI) ที่ส่งมอบสำเร็จ (${completedPbis.length}/${pbis.length}):`,
+      t('🎯 Completed Product Backlog Items (PBIs) ({{done}}/{{total}}):', {
+        done: completedPbis.length,
+        total: pbis.length,
+      }),
       ...(completedPbis.length > 0
         ? completedPbis.map((p) => `  ✓ [#${p.id}] ${p.title}`)
-        : [`  - ยังไม่มีรายการที่ปิดสถานะ Done`]),
+        : [t('  - No items marked Done yet')]),
     ].filter((l) => l !== null);
 
     if (pendingPbis.length > 0) {
       lines.push(
         ``,
-        `⏳ PBI ที่กำลังดำเนินการ / ยกไป Sprint ถัดไป (${pendingPbis.length}):`,
+        t('⏳ In-Progress / Carry-over PBIs ({{count}}):', {
+          count: pendingPbis.length,
+        }),
         ...pendingPbis.map((p) => `  • [#${p.id}] ${p.title} (${p.state})`)
       );
     }
 
     lines.push(
       ``,
-      `👥 สรุปผลงานรายบุคคล (${analytics.assignees.length} คน):`,
-      ...analytics.assignees.map(
-        (m) =>
-          `• ${m.name}: เสร็จ ${m.done}/${m.total} ใบ (แผน ${formatNumber(m.plannedEffort)} ชม. / จริง ${formatNumber(m.actualEffort)} ชม.)`
+      t('👥 Individual Summary ({{count}} members):', {
+        count: analytics.assignees.length,
+      }),
+      ...analytics.assignees.map((m) =>
+        t('• {{name}}: Done {{done}}/{{total}} (Planned {{planned}}h / Actual {{actual}}h)', {
+          name: m.name,
+          done: m.done,
+          total: m.total,
+          planned: formatNumber(m.plannedEffort),
+          actual: formatNumber(m.actualEffort),
+        })
       )
     );
 
@@ -949,6 +1016,8 @@ export default function SprintReportView({
     pbis,
     completedPbis,
     pendingPbis,
+    t,
+    intlLocale,
   ]);
 
   const handleCopy = async (type) => {
@@ -1081,7 +1150,7 @@ export default function SprintReportView({
     };
   }, [burndownData, compareBurndown, burndownMetric]);
 
-  const unitLabel = burndownMetric === 'hours' ? 'ชม.' : 'ใบ';
+  const unitLabel = burndownMetric === 'hours' ? t('h') : t('cards');
   const totalScopeVal =
     burndownMetric === 'hours'
       ? burndownData.totalHours
@@ -1114,17 +1183,19 @@ export default function SprintReportView({
         <div>
           <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-canvas border border-hairline text-caption-mono text-body mb-2">
             <FileText className="w-3.5 h-3.5 text-link" />
-            <span>EXECUTIVE SPRINT SUMMARY REPORT</span>
+            <span>{t('EXECUTIVE SPRINT SUMMARY REPORT')}</span>
           </div>
           <h2 className="text-display-md text-ink">
-            สรุปผลการดำเนินงาน {currentIterationObj?.name || 'Sprint'} — ทีม{' '}
-            {selectedTeam}
+            {t('Sprint Summary {{sprint}} — Team {{team}}', {
+              sprint: currentIterationObj?.name || 'Sprint',
+              team: selectedTeam,
+            })}
           </h2>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body-sm text-body mt-1.5">
             <span className="inline-flex items-center gap-1.5">
               <Calendar className="w-4 h-4 text-mute" />
-              {formatDateShort(currentIterationObj?.startDate)} –{' '}
-              {formatDateShort(currentIterationObj?.finishDate)}
+              {formatDateShort(currentIterationObj?.startDate, intlLocale)} –{' '}
+              {formatDateShort(currentIterationObj?.finishDate, intlLocale)}
             </span>
             <span className="hidden sm:inline text-hairline-strong">•</span>
             <span className="font-mono text-caption text-mute break-all">
@@ -1140,7 +1211,7 @@ export default function SprintReportView({
             className="h-9 px-3 sm:px-3.5 rounded-pill bg-canvas hover:bg-canvas-soft-2 text-ink border border-hairline text-body-sm inline-flex items-center gap-1.5 transition-colors"
           >
             <span>
-              {showRawText ? 'ดูแบบหน้ารายงาน (Visual)' : 'ดูตัวอย่างข้อความส่งแชท'}
+              {showRawText ? t('Visual report view') : t('Preview chat summary')}
             </span>
           </button>
 
@@ -1149,18 +1220,18 @@ export default function SprintReportView({
             className="h-9 px-3 sm:px-3.5 rounded-pill bg-canvas hover:bg-canvas-soft-2 text-ink border border-hairline text-body-sm inline-flex items-center gap-1.5 transition-colors"
           >
             <Printer className="w-4 h-4" />
-            <span>พิมพ์ / PDF</span>
+            <span>{t('Print / PDF')}</span>
           </button>
 
           {onExportCsv && (
             <button
               onClick={onExportCsv}
               disabled={items.length === 0}
-              title="Export ข้อมูลทั้งหมดของทีมพร้อมสรุปโดยสังเขป (CSV)"
+              title={t('Export full team data with executive summary (CSV)')}
               className="h-9 px-3 sm:px-3.5 rounded-pill bg-canvas hover:bg-canvas-soft-2 text-ink border border-hairline text-body-sm inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
             >
               <Download className="w-4 h-4" />
-              <span>Export CSV</span>
+              <span>{t('Export CSV')}</span>
             </button>
           )}
 
@@ -1171,12 +1242,12 @@ export default function SprintReportView({
             {copiedType === 'chat' ? (
               <>
                 <Check className="w-4 h-4 text-cyan" />
-                <span>คัดลอกสรุปแล้ว!</span>
+                <span>{t('Summary copied!')}</span>
               </>
             ) : (
               <>
                 <Copy className="w-4 h-4" />
-                <span>คัดลอกสรุปไปวางในแชท</span>
+                <span>{t('Copy summary for chat')}</span>
               </>
             )}
           </button>
@@ -1188,13 +1259,13 @@ export default function SprintReportView({
         <div className="p-4 sm:p-6 bg-canvas-soft-2 border-b border-hairline">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <span className="text-caption-mono uppercase text-body">
-              ตัวอย่างข้อความสำหรับส่งใน MS Teams / LINE / อีเมล (อ่านง่าย ไม่มีโค้ดติด)
+              {t('Plain-text summary for MS Teams / Slack / Email (clean, no code)')}
             </span>
             <button
               onClick={() => handleCopy('chat')}
               className="text-caption-mono text-link hover:underline"
             >
-              คัดลอกข้อความนี้
+              {t('Copy this text')}
             </button>
           </div>
           <div className="bg-canvas border border-hairline rounded-md p-3.5 sm:p-4 text-body-sm text-ink whitespace-pre-wrap break-words leading-relaxed font-sans">
@@ -1211,47 +1282,54 @@ export default function SprintReportView({
             <span className="w-5 h-5 rounded-full bg-primary text-on-primary text-caption-mono flex items-center justify-center">
               1
             </span>
-            <span>ภาพรวมความสำเร็จของ Sprint (Executive Metrics)</span>
+            <span>{t('Sprint Executive Metrics')}</span>
           </h3>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="p-4 rounded-md bg-canvas-soft border border-hairline">
-              <div className="text-caption text-body">อัตราความสำเร็จของการ์ด</div>
+              <div className="text-caption text-body">{t('Card Completion Rate')}</div>
               <div className="flex items-baseline gap-2 mt-1">
                 <span className="text-display-md text-link">
                   <AnimatedCounter value={analytics.completionRate} suffix="%" />
                 </span>
                 <span className="text-body-sm text-ink font-medium">
-                  ({analytics.doneCount}/{analytics.total} ใบ)
+                  {t('({{done}}/{{total}} cards)', {
+                    done: analytics.doneCount,
+                    total: analytics.total,
+                  })}
                 </span>
               </div>
               {compareIterationObj && (
                 <div className="text-caption text-mute mt-1.5">
-                  เทียบกับ {compareIterationObj.name}: {compareQuickStats.pct}% (
-                  {compareQuickStats.done}/{compareQuickStats.total} ใบ)
+                  {t('vs {{name}}: {{pct}}% ({{done}}/{{total}} cards)', {
+                    name: compareIterationObj.name,
+                    pct: compareQuickStats.pct,
+                    done: compareQuickStats.done,
+                    total: compareQuickStats.total,
+                  })}
                 </div>
               )}
             </div>
 
             <div className="p-4 rounded-md bg-canvas-soft border border-hairline">
-              <div className="text-caption text-body">สถานะงานปัจจุบัน</div>
+              <div className="text-caption text-body">{t('Current Work Status')}</div>
               <div className="flex items-center gap-3 mt-2 text-body-sm">
                 <div>
-                  <span className="text-mute text-caption block">เสร็จสิ้น</span>
+                  <span className="text-mute text-caption block">{t('Done')}</span>
                   <strong className="text-link-deep font-mono text-body-md-strong">
                     <AnimatedCounter value={analytics.doneCount} />
                   </strong>
                 </div>
                 <div className="h-6 w-px bg-hairline" />
                 <div>
-                  <span className="text-mute text-caption block">กำลังทำ</span>
+                  <span className="text-mute text-caption block">{t('In Progress')}</span>
                   <strong className="text-warning-deep font-mono text-body-md-strong">
                     <AnimatedCounter value={analytics.activeCount} />
                   </strong>
                 </div>
                 <div className="h-6 w-px bg-hairline" />
                 <div>
-                  <span className="text-mute text-caption block">รอดำเนินการ</span>
+                  <span className="text-mute text-caption block">{t('To Do')}</span>
                   <strong className="text-ink font-mono text-body-md-strong">
                     <AnimatedCounter value={analytics.todoCount} />
                   </strong>
@@ -1261,23 +1339,27 @@ export default function SprintReportView({
 
             <div className="p-4 rounded-md bg-canvas-soft border border-hairline">
               <div className="text-caption text-body">
-                ชั่วโมงทำงาน (Planned vs Actual)
+                {t('Effort Hours (Planned vs Actual)')}
               </div>
               <div className="flex items-baseline gap-2 mt-1">
                 <span className="text-display-md text-ink font-mono">
                   <AnimatedCounter value={analytics.actualEffort} decimals={1} />
                 </span>
                 <span className="text-body-sm text-body">
-                  / แผน {formatNumber(analytics.plannedEffort)} ชม.
+                  {t('/ Planned {{hours}}h', {
+                    hours: formatNumber(analytics.plannedEffort),
+                  })}
                 </span>
               </div>
               <div className="text-caption text-mute mt-1.5">
-                งานคงเหลือ (Remaining): {formatNumber(analytics.remainingWork)} ชม.
+                {t('Remaining work: {{hours}}h', {
+                  hours: formatNumber(analytics.remainingWork),
+                })}
               </div>
             </div>
 
             <div className="p-4 rounded-md bg-canvas-soft border border-hairline">
-              <div className="text-caption text-body">การส่งมอบ PBI & Bug</div>
+              <div className="text-caption text-body">{t('PBI & Bug Delivery')}</div>
               <div className="flex items-baseline gap-3 mt-1">
                 <div>
                   <span className="text-display-md text-ink font-mono">
@@ -1295,7 +1377,9 @@ export default function SprintReportView({
                 )}
               </div>
               <div className="text-caption text-mute mt-1.5">
-                สมาชิกที่มีการ์ดใน Sprint: {analytics.assignees.length} คน
+                {t('Members with cards in sprint: {{count}}', {
+                  count: analytics.assignees.length,
+                })}
               </div>
             </div>
           </div>
@@ -1310,8 +1394,11 @@ export default function SprintReportView({
               </span>
               <TrendingDown className="w-4 h-4 text-link" />
               <span>
-                กราฟและตาราง Sprint Burndown{' '}
-                {compareIterationObj ? `(เทียบกับ ${compareIterationObj.name})` : ''}
+                {compareIterationObj
+                  ? t('Sprint Burndown Chart & Table (vs {{name}})', {
+                      name: compareIterationObj.name,
+                    })
+                  : t('Sprint Burndown Chart & Table')}
               </span>
             </h3>
 
@@ -1327,7 +1414,7 @@ export default function SprintReportView({
                       : 'text-body hover:text-ink'
                   }`}
                 >
-                  ชั่วโมงงาน (Effort Hours)
+                  {t('Effort Hours')}
                 </button>
                 <button
                   type="button"
@@ -1338,7 +1425,7 @@ export default function SprintReportView({
                       : 'text-body hover:text-ink'
                   }`}
                 >
-                  จำนวนการ์ด (Cards)
+                  {t('Card Count')}
                 </button>
               </div>
 
@@ -1353,12 +1440,12 @@ export default function SprintReportView({
                 {burndownMode === 'chart' ? (
                   <>
                     <Table2 className="w-3.5 h-3.5 text-cyan" />
-                    <span>แปลงเป็นตาราง</span>
+                    <span>{t('Switch to Table')}</span>
                   </>
                 ) : (
                   <>
                     <LineChart className="w-3.5 h-3.5 text-cyan" />
-                    <span>แปลงเป็นกราฟ</span>
+                    <span>{t('Switch to Chart')}</span>
                   </>
                 )}
               </button>
@@ -1371,7 +1458,9 @@ export default function SprintReportView({
               <div className="flex flex-wrap items-center gap-4">
                 <div>
                   <span className="text-mute">
-                    งานตั้งต้น ({currentIterationObj?.name || 'ปัจจุบัน'}):{' '}
+                    {t('Initial scope ({{name}}):', {
+                      name: currentIterationObj?.name || t('Current'),
+                    })}{' '}
                   </span>
                   <strong className="font-mono text-ink">
                     {formatNumber(totalScopeVal)} {unitLabel}
@@ -1379,7 +1468,7 @@ export default function SprintReportView({
                 </div>
                 <span className="text-hairline-strong">•</span>
                 <div>
-                  <span className="text-mute">คงเหลือจริง: </span>
+                  <span className="text-mute">{t('Actual remaining:')} </span>
                   <strong className="font-mono text-link-deep">
                     {formatNumber(latestActualVal)} {unitLabel}
                   </strong>
@@ -1389,14 +1478,19 @@ export default function SprintReportView({
                     <span className="text-hairline-strong">•</span>
                     <div>
                       <span className="text-mute">
-                        เทียบกับ {compareIterationObj.name}:{' '}
+                        {t('vs {{name}}:', { name: compareIterationObj.name })}{' '}
                       </span>
                       <strong className="font-mono text-violet">
-                        คงเหลือ {formatNumber(compareLatestVal)} {unitLabel}
+                        {t('{{value}} {{unit}} remaining', {
+                          value: formatNumber(compareLatestVal),
+                          unit: unitLabel,
+                        })}
                       </strong>
                       <span className="text-mute text-xs ml-1 font-mono">
-                        (จากทั้งหมด {formatNumber(compareTotalScopeVal)}{' '}
-                        {unitLabel})
+                        {t('(of {{total}} {{unit}})', {
+                          total: formatNumber(compareTotalScopeVal),
+                          unit: unitLabel,
+                        })}
                       </span>
                     </div>
                     {compareDiff !== null && (
@@ -1405,13 +1499,17 @@ export default function SprintReportView({
                         <div>
                           {compareDiff <= 0 ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-link-bg-soft text-link-deep font-mono font-medium">
-                              ✓ งานเหลือน้อยกว่า Sprint เทียบ (
-                              {formatNumber(Math.abs(compareDiff))} {unitLabel})
+                              {t('✓ Less remaining than compare sprint ({{diff}} {{unit}})', {
+                                diff: formatNumber(Math.abs(compareDiff)),
+                                unit: unitLabel,
+                              })}
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep font-mono font-medium">
-                              งานเหลือมากกว่า +{formatNumber(compareDiff)}{' '}
-                              {unitLabel}
+                              {t('More remaining +{{diff}} {{unit}}', {
+                                diff: formatNumber(compareDiff),
+                                unit: unitLabel,
+                              })}
                             </span>
                           )}
                         </div>
@@ -1425,31 +1523,31 @@ export default function SprintReportView({
               <div className="flex items-center gap-4 font-mono text-[11px]">
                 <span className="inline-flex items-center gap-1.5 text-ink">
                   <span className="w-3 h-0.5 bg-link inline-block rounded-full" />
-                  <span>{currentIterationObj?.name || 'Sprint ปัจจุบัน'}</span>
+                  <span>{currentIterationObj?.name || t('Current Sprint')}</span>
                 </span>
                 {compareIterationObj ? (
                   <span className="inline-flex items-center gap-1.5 text-ink">
                     <span className="w-3 h-0.5 border-t-2 border-dashed border-violet inline-block" />
                     <span className="text-violet">
-                      เทียบกับ {compareIterationObj.name}
+                      {t('vs {{name}}', { name: compareIterationObj.name })}
                     </span>
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 text-mute">
                     <span className="w-3 h-0.5 border-t-2 border-dashed border-mute inline-block" />
-                    <span>(ยังไม่ได้เลือก Sprint เทียบ)</span>
+                    <span>{t('(No compare sprint selected)')}</span>
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1.5 text-body">
                   <span className="w-2.5 h-2.5 rounded-xs bg-link/25 border border-link/50 inline-block" />
-                  <span>งานที่เสร็จในวันนั้น</span>
+                  <span>{t('Completed that day')}</span>
                 </span>
               </div>
             </div>
 
             {burndownData.days.length === 0 ? (
               <div className="p-8 text-center text-body-sm text-mute">
-                ไม่พบช่วงวันที่ของ Sprint สำหรับสร้างกราฟ Burndown
+                {t('No sprint date range available to generate a Burndown chart')}
               </div>
             ) : burndownMode === 'chart' ? (
               /* MODE A: SVG BURNDOWN CHART */
@@ -1481,24 +1579,24 @@ export default function SprintReportView({
                     </defs>
 
                     {/* Horizontal Grid Lines & Y-Axis Labels */}
-                    {chartGeom.yTicks.map((t, idx) => (
+                    {chartGeom.yTicks.map((tick, idx) => (
                       <g key={idx}>
                         <line
                           x1={chartGeom.padLeft}
-                          y1={t.y}
+                          y1={tick.y}
                           x2={chartGeom.width - chartGeom.padRight}
-                          y2={t.y}
+                          y2={tick.y}
                           stroke="currentColor"
                           className="text-hairline"
                           strokeDasharray={idx === 0 ? undefined : '3 3'}
                         />
                         <text
                           x={chartGeom.padLeft - 8}
-                          y={t.y + 4}
+                          y={tick.y + 4}
                           textAnchor="end"
                           className="fill-mute font-mono text-[10px]"
                         >
-                          {formatNumber(t.val)}
+                          {formatNumber(tick.val)}
                         </text>
                       </g>
                     ))}
@@ -1613,9 +1711,9 @@ export default function SprintReportView({
                             className="fill-mute font-mono text-[9px]"
                           >
                             {d.isToday
-                              ? 'วันนี้'
+                              ? t('Today')
                               : d.isHoliday
-                              ? 'หยุด'
+                              ? t('Off')
                               : d.weekdayShort}
                           </text>
                           )}
@@ -1743,27 +1841,27 @@ export default function SprintReportView({
                               </span>
                               {hd.isHoliday && (
                                 <span className="px-2 py-0.5 rounded-full bg-error-soft text-error-deep font-mono text-[10px]">
-                                  วันหยุด: {hd.holidayName}
+                                  {t('Holiday: {{name}}', { name: hd.holidayName })}
                                 </span>
                               )}
                               {hd.isWeekend && (
                                 <span className="px-2 py-0.5 rounded-full bg-canvas-soft-2 text-mute font-mono text-[10px]">
-                                  วันหยุดสุดสัปดาห์
+                                  {t('Weekend')}
                                 </span>
                               )}
                             </div>
                             <div className="flex flex-wrap items-center gap-4 font-mono">
                               <span>
-                                {currentIterationObj?.name || 'Sprint ปัจจุบัน'}:{' '}
+                                {currentIterationObj?.name || t('Current Sprint')}:{' '}
                                 <strong className="text-link-deep">
                                   {actualVal !== null
                                     ? `${formatNumber(actualVal)} ${unitLabel}`
-                                    : 'ยังไม่ถึงวันนี้'}
+                                    : t('Upcoming')}
                                 </strong>
                               </span>
                               {compareIterationObj && (
                                 <span>
-                                  เทียบกับ {compareIterationObj.name}:{' '}
+                                  {t('vs {{name}}:', { name: compareIterationObj.name })}{' '}
                                   <strong className="text-violet">
                                     {compVal !== null
                                       ? `${formatNumber(compVal)} ${unitLabel}`
@@ -1772,10 +1870,13 @@ export default function SprintReportView({
                                 </span>
                               )}
                               <span>
-                                เสร็จในวันนี้:{' '}
+                                {t('Completed today:')}{' '}
                                 <strong className="text-ink">
-                                  {formatNumber(doneTodayVal)} {unitLabel} (
-                                  {hd.completedItemsToday.length} ใบ)
+                                  {t('{{value}} {{unit}} ({{cards}} cards)', {
+                                    value: formatNumber(doneTodayVal),
+                                    unit: unitLabel,
+                                    cards: hd.completedItemsToday.length,
+                                  })}
                                 </strong>
                               </span>
                             </div>
@@ -1792,27 +1893,29 @@ export default function SprintReportView({
                   <thead>
                     <tr className="bg-canvas-soft border-b border-hairline text-left">
                       <th className="py-2.5 px-4 text-caption-mono uppercase text-body">
-                        วันที่ (DATE)
+                        {t('DATE')}
                       </th>
                       <th className="py-2.5 px-3 text-caption-mono uppercase text-body">
-                        ประเภทวัน
+                        {t('DAY TYPE')}
                       </th>
                       <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
-                        เสร็จในวันนี้ ({unitLabel})
+                        {t('DONE TODAY ({{unit}})', { unit: unitLabel })}
                       </th>
                       <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
-                        เสร็จสะสม ({unitLabel})
+                        {t('CUMULATIVE DONE ({{unit}})', { unit: unitLabel })}
                       </th>
                       <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
-                        คงเหลือ {currentIterationObj?.name || 'ปัจจุบัน'}
+                        {t('REMAINING ({{name}})', {
+                          name: currentIterationObj?.name || t('Current'),
+                        })}
                       </th>
                       <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
                         {compareIterationObj
-                          ? `คงเหลือ ${compareIterationObj.name}`
-                          : 'คงเหลือเทียบ'}
+                          ? t('REMAINING ({{name}})', { name: compareIterationObj.name })
+                          : t('COMPARE REMAINING')}
                       </th>
                       <th className="py-2.5 px-4 text-caption-mono uppercase text-body text-right">
-                        ผลต่างเทียบ (VARIANCE)
+                        {t('VARIANCE')}
                       </th>
                     </tr>
                   </thead>
@@ -1873,7 +1976,7 @@ export default function SprintReportView({
                             </span>
                             {d.isToday && (
                               <span className="ml-2 px-1.5 py-0.2 rounded-full bg-link text-white text-[10px]">
-                                วันนี้
+                                {t('Today')}
                               </span>
                             )}
                           </td>
@@ -1881,15 +1984,15 @@ export default function SprintReportView({
                           <td className="py-2.5 px-3 text-caption">
                             {d.isHoliday ? (
                               <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-error-soft text-error-deep font-mono text-[11px]">
-                                วันหยุด: {d.holidayName}
+                                {t('Holiday: {{name}}', { name: d.holidayName })}
                               </span>
                             ) : d.isWeekend ? (
                               <span className="text-mute font-mono text-[11px]">
-                                ส.-อา.
+                                {t('Weekend')}
                               </span>
                             ) : (
                               <span className="text-body font-mono text-[11px]">
-                                วันทำการ
+                                {t('Working day')}
                               </span>
                             )}
                           </td>
@@ -1937,7 +2040,7 @@ export default function SprintReportView({
                             {actualRem !== null ? (
                               `${formatNumber(actualRem)} ${unitLabel}`
                             ) : (
-                              <span className="text-mute">ยังไม่ถึง</span>
+                              <span className="text-mute">{t('Upcoming')}</span>
                             )}
                           </td>
 
@@ -1955,12 +2058,18 @@ export default function SprintReportView({
                             ) : diff <= 0 ? (
                               <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-link-bg-soft text-link-deep text-caption-mono font-medium">
                                 {diff === 0
-                                  ? 'เท่ากันพอดี'
-                                  : `เหลือน้อยกว่า ${formatNumber(Math.abs(diff))} ${unitLabel}`}
+                                  ? t('On par')
+                                  : t('{{diff}} {{unit}} less', {
+                                      diff: formatNumber(Math.abs(diff)),
+                                      unit: unitLabel,
+                                    })}
                               </span>
                             ) : (
                               <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep text-caption-mono font-medium">
-                                เหลือมากกว่า +{formatNumber(diff)} {unitLabel}
+                                {t('+{{diff}} {{unit}} more', {
+                                  diff: formatNumber(diff),
+                                  unit: unitLabel,
+                                })}
                               </span>
                             )}
                           </td>
@@ -1977,7 +2086,7 @@ export default function SprintReportView({
           <div className="hidden print:block space-y-6">
             <div className="border border-hairline rounded-md bg-canvas overflow-hidden print:break-inside-avoid">
               <div className="px-4 py-2.5 bg-canvas-soft border-b border-hairline font-semibold text-ink text-body-sm flex items-center justify-between">
-                <span>2.1 กราฟ Sprint Burndown: ชั่วโมงงาน (Effort Hours)</span>
+                <span>{t('2.1 Sprint Burndown Chart: Effort Hours')}</span>
                 <span className="text-caption-mono text-mute">{currentIterationObj?.name}</span>
               </div>
               <BurndownSvgChartBlock
@@ -1993,7 +2102,7 @@ export default function SprintReportView({
 
             <div className="border border-hairline rounded-md bg-canvas overflow-hidden print:break-inside-avoid">
               <div className="px-4 py-2.5 bg-canvas-soft border-b border-hairline font-semibold text-ink text-body-sm flex items-center justify-between">
-                <span>2.2 กราฟ Sprint Burndown: จำนวนการ์ด (Cards)</span>
+                <span>{t('2.2 Sprint Burndown Chart: Card Count')}</span>
                 <span className="text-caption-mono text-mute">{currentIterationObj?.name}</span>
               </div>
               <BurndownSvgChartBlock
@@ -2015,21 +2124,21 @@ export default function SprintReportView({
             <span className="w-5 h-5 rounded-full bg-primary text-on-primary text-caption-mono flex items-center justify-center">
               3
             </span>
-            <span>สัดส่วนงานแยกตามประเภทการ์ด (Work Item Types)</span>
+            <span>{t('Work Item Type Breakdown')}</span>
           </h3>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {analytics.byType.map((t) => {
+            {analytics.byType.map((typeRow) => {
               const pct =
-                t.total > 0 ? Math.round((t.done / t.total) * 100) : 0;
+                typeRow.total > 0 ? Math.round((typeRow.done / typeRow.total) * 100) : 0;
               return (
                 <div
-                  key={t.type}
+                  key={typeRow.type}
                   className="p-4 rounded-md border border-hairline bg-canvas flex flex-col justify-between"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-2">
-                      <WorkItemTypeBadge type={t.type} showFull />
+                      <WorkItemTypeBadge type={typeRow.type} showFull />
                       <span className="text-caption-mono px-2 py-0.5 rounded-full bg-canvas-soft border border-hairline text-ink">
                         {pct}%
                       </span>
@@ -2043,12 +2152,13 @@ export default function SprintReportView({
                   </div>
                   <div className="flex items-center justify-between text-caption text-body pt-2 border-t border-hairline">
                     <span>
-                      เสร็จ <strong className="text-ink">{t.done}</strong> จาก{' '}
-                      {t.total} ใบ
+                      {t('Done')}{' '}
+                      <strong className="text-ink">{typeRow.done}</strong>{' '}
+                      {t('of {{total}} cards', { total: typeRow.total })}
                     </span>
                     <span className="font-mono">
-                      {formatNumber(t.plannedEffort)}h /{' '}
-                      {formatNumber(t.actualEffort)}h
+                      {formatNumber(typeRow.plannedEffort)}h /{' '}
+                      {formatNumber(typeRow.actualEffort)}h
                     </span>
                   </div>
                 </div>
@@ -2064,7 +2174,9 @@ export default function SprintReportView({
               4
             </span>
             <span>
-              รายการ Product Backlog Items (PBI) ใน Sprint ({pbis.length} รายการ)
+              {t('Product Backlog Items (PBIs) in Sprint ({{count}})', {
+                count: pbis.length,
+              })}
             </span>
           </h3>
 
@@ -2074,16 +2186,16 @@ export default function SprintReportView({
               <div className="px-4 py-3 bg-link-bg-soft/40 border-b border-hairline flex items-center justify-between">
                 <div className="flex items-center gap-2 text-body-sm-strong text-link-deep">
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>PBI ที่ดำเนินการเสร็จสมบูรณ์ (Done)</span>
+                  <span>{t('Completed PBIs (Done)')}</span>
                 </div>
                 <span className="px-2 py-0.5 rounded-full bg-canvas text-link-deep text-caption-mono font-medium">
-                  {completedPbis.length} รายการ
+                  {t('{{count}} items', { count: completedPbis.length })}
                 </span>
               </div>
               <div className="divide-y divide-hairline max-h-96 overflow-y-auto print:max-h-none print:overflow-visible">
                 {completedPbis.length === 0 ? (
                   <div className="p-6 text-center text-body-sm text-mute">
-                    ยังไม่มี PBI ที่ปิดสถานะ Done ใน Sprint นี้
+                    {t('No PBIs marked Done in this sprint yet')}
                   </div>
                 ) : (
                   completedPbis.map((p) => (
@@ -2107,7 +2219,9 @@ export default function SprintReportView({
                           </a>
                           {p.pbiValidatorStatus && (
                             <div className="text-caption-mono text-mute mt-0.5">
-                              Validator: {p.pbiValidatorStatus}
+                              {t('Validator: {{status}}', {
+                                status: p.pbiValidatorStatus,
+                              })}
                             </div>
                           )}
                         </div>
@@ -2126,16 +2240,16 @@ export default function SprintReportView({
               <div className="px-4 py-3 bg-warning-soft/50 border-b border-hairline flex items-center justify-between">
                 <div className="flex items-center gap-2 text-body-sm-strong text-warning-deep">
                   <Clock className="w-4 h-4" />
-                  <span>PBI ที่กำลังดำเนินการ / รอดำเนินการ</span>
+                  <span>{t('In-Progress / Pending PBIs')}</span>
                 </div>
                 <span className="px-2 py-0.5 rounded-full bg-canvas text-warning-deep text-caption-mono font-medium">
-                  {pendingPbis.length} รายการ
+                  {t('{{count}} items', { count: pendingPbis.length })}
                 </span>
               </div>
               <div className="divide-y divide-hairline max-h-96 overflow-y-auto print:max-h-none print:overflow-visible">
                 {pendingPbis.length === 0 ? (
                   <div className="p-6 text-center text-body-sm text-link-deep font-medium">
-                    🎉 PBI ทั้งหมดใน Sprint นี้ดำเนินการเสร็จสิ้นครบ 100% แล้ว!
+                    {t('🎉 All PBIs in this sprint are 100% completed!')}
                   </div>
                 ) : (
                   pendingPbis.map((p) => (
@@ -2157,7 +2271,7 @@ export default function SprintReportView({
                         </a>
                         {p.assignedTo && (
                           <div className="text-caption text-body mt-0.5">
-                            ผู้รับผิดชอบ: {p.assignedTo.name}
+                            {t('Assignee: {{name}}', { name: p.assignedTo.name })}
                           </div>
                         )}
                       </div>
@@ -2178,7 +2292,7 @@ export default function SprintReportView({
             <span className="w-5 h-5 rounded-full bg-primary text-on-primary text-caption-mono flex items-center justify-center">
               5
             </span>
-            <span>สรุปผลงานรายบุคคล (Team Workload Summary)</span>
+            <span>{t('Team Workload Summary')}</span>
           </h3>
 
           <div className="border border-hairline rounded-md overflow-hidden">
@@ -2187,25 +2301,25 @@ export default function SprintReportView({
                 <thead>
                   <tr className="bg-canvas-soft border-b border-hairline text-left">
                     <th className="py-2.5 px-4 text-caption-mono uppercase text-body">
-                      สมาชิก (TEAM MEMBER)
+                      {t('TEAM MEMBER')}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-body">
-                      ความคืบหน้า (PROGRESS)
+                      {t('PROGRESS')}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
-                      เสร็จสิ้น / ทั้งหมด
+                      {t('DONE / TOTAL')}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
-                      กำลังทำ
+                      {t('IN PROGRESS')}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
-                      ค้าง (TO DO)
+                      {t('TO DO')}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
-                      แผน (PLANNED)
+                      {t('PLANNED')}
                     </th>
                     <th className="py-2.5 px-4 text-caption-mono uppercase text-body text-right">
-                      ทำจริง (ACTUAL)
+                      {t('ACTUAL')}
                     </th>
                   </tr>
                 </thead>
@@ -2249,10 +2363,10 @@ export default function SprintReportView({
                           {m.todo}
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-body">
-                          {formatNumber(m.plannedEffort)} ชม.
+                          {formatNumber(m.plannedEffort)}h
                         </td>
                         <td className="py-3 px-4 text-right font-mono text-ink font-medium">
-                          {formatNumber(m.actualEffort)} ชม.
+                          {formatNumber(m.actualEffort)}h
                         </td>
                       </tr>
                     );

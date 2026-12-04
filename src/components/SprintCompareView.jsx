@@ -13,6 +13,7 @@ import {
 import { WorkItemTypeBadge } from './TeamScheduleView.jsx';
 import CustomDropdown from './CustomDropdown.jsx';
 import AnimatedCounter from './AnimatedCounter.jsx';
+import { useI18n } from '../i18n/index.jsx';
 
 const DONE_STATES = new Set(['Done', 'Closed', 'Resolved', 'Completed']);
 const ACTIVE_STATES = new Set([
@@ -167,6 +168,7 @@ export default function SprintCompareView({
   compareData,
   loadingCompare,
 }) {
+  const { t } = useI18n();
   const primaryIterObj = useMemo(
     () => iterations.find((i) => i.path === primaryIterationPath) || null,
     [iterations, primaryIterationPath]
@@ -230,10 +232,10 @@ export default function SprintCompareView({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4 mb-4 sm:mb-5">
           <div>
             <div className="text-caption-mono uppercase text-mute">
-              SPRINT-TO-SPRINT BENCHMARKING
+              {t('SPRINT-TO-SPRINT BENCHMARKING')}
             </div>
             <h2 className="text-display-md text-ink mt-0.5">
-              เปรียบเทียบผลงานระหว่าง 2 Sprint.
+              {t('Compare performance across 2 sprints.')}
             </h2>
           </div>
 
@@ -242,7 +244,7 @@ export default function SprintCompareView({
             className="h-9 px-4 rounded-pill bg-canvas-soft hover:bg-canvas-soft-2 border border-hairline text-body-sm-strong inline-flex items-center gap-2 self-start lg:self-auto"
           >
             <ArrowLeftRight className="w-4 h-4" />
-            <span>สลับฝั่งเปรียบเทียบ (Swap)</span>
+            <span>{t('Swap sprints')}</span>
           </button>
         </div>
 
@@ -251,23 +253,23 @@ export default function SprintCompareView({
           <div className="md:col-span-5 p-3.5 sm:p-4 rounded-md bg-canvas-soft border border-ink">
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-caption-mono uppercase text-ink font-medium">
-                SPRINT หลัก
+                {t('PRIMARY SPRINT')}
               </span>
               {primaryIterObj?.timeFrame === 'current' && (
                 <span className="px-2 py-0.5 rounded-full bg-link-bg-soft text-link-deep text-[11px] font-mono">
-                  CURRENT
+                  {t('CURRENT')}
                 </span>
               )}
             </div>
             <CustomDropdown
               value={primaryIterationPath}
               onChange={onChangePrimaryIteration}
-              placeholder="เลือก Sprint หลัก..."
+              placeholder={t('Select primary sprint...')}
               options={iterations.map((it) => ({
                 value: it.path,
                 label: it.name,
                 subtitle: it.path,
-                badge: it.timeFrame === 'current' ? 'CURRENT' : null,
+                badge: it.timeFrame === 'current' ? t('CURRENT') : null,
               }))}
             />
           </div>
@@ -282,7 +284,7 @@ export default function SprintCompareView({
           <div className="md:col-span-5 p-3.5 sm:p-4 rounded-md bg-canvas-soft border border-hairline">
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-caption-mono uppercase text-body">
-                เทียบกับ SPRINT
+                {t('COMPARE SPRINT')}
               </span>
               {compareIterObj && (
                 <span className="text-[11px] font-mono text-mute">
@@ -293,12 +295,12 @@ export default function SprintCompareView({
             <CustomDropdown
               value={compareIterationPath}
               onChange={onChangeCompareIteration}
-              placeholder="เลือก Sprint เปรียบเทียบ..."
+              placeholder={t('Select comparison sprint...')}
               options={iterations.map((it) => ({
                 value: it.path,
                 label: it.name,
                 subtitle: it.path,
-                badge: it.timeFrame === 'current' ? 'CURRENT' : null,
+                badge: it.timeFrame === 'current' ? t('CURRENT') : null,
               }))}
             />
           </div>
@@ -323,7 +325,7 @@ export default function SprintCompareView({
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-caption-mono uppercase text-mute">
-                    COMPLETION RATE
+                    {t('COMPLETION RATE')}
                   </span>
                   <DeltaPill
                     current={statsA.completionRate}
@@ -336,7 +338,7 @@ export default function SprintCompareView({
                     <AnimatedCounter value={statsA.completionRate} suffix="%" />
                   </span>
                   <span className="text-body-sm text-mute font-mono">
-                    vs {statsB.completionRate}%
+                    {t('vs {{value}}%', { value: statsB.completionRate })}
                   </span>
                 </div>
               </div>
@@ -358,7 +360,7 @@ export default function SprintCompareView({
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-caption-mono uppercase text-mute">
-                    PLANNED EFFORT
+                    {t('PLANNED EFFORT')}
                   </span>
                   <DeltaPill
                     current={statsA.plannedEffort}
@@ -371,16 +373,16 @@ export default function SprintCompareView({
                     <AnimatedCounter value={statsA.plannedEffort} decimals={1} suffix="h" />
                   </span>
                   <span className="text-body-sm text-mute font-mono">
-                    vs {formatNumber(statsB.plannedEffort)}h
+                    {t('vs {{hours}}h', { hours: formatNumber(statsB.plannedEffort) })}
                   </span>
                 </div>
               </div>
               <div className="mt-4 pt-4 border-t border-white/15 flex items-center justify-between text-caption-mono">
                 <span className="text-cyan">
-                  Done: {formatNumber(statsA.donePlannedEffort)}h
+                  {t('Done: {{hours}}h', { hours: formatNumber(statsA.donePlannedEffort) })}
                 </span>
                 <span className="text-mute">
-                  vs {formatNumber(statsB.donePlannedEffort)}h
+                  {t('vs {{hours}}h', { hours: formatNumber(statsB.donePlannedEffort) })}
                 </span>
               </div>
             </div>
@@ -390,7 +392,7 @@ export default function SprintCompareView({
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-caption-mono uppercase text-mute">
-                    ACTUAL EFFORT
+                    {t('ACTUAL EFFORT')}
                   </span>
                   <DeltaPill
                     current={statsA.actualEffort}
@@ -403,16 +405,16 @@ export default function SprintCompareView({
                     <AnimatedCounter value={statsA.actualEffort} decimals={1} suffix="h" />
                   </span>
                   <span className="text-body-sm text-mute font-mono">
-                    vs {formatNumber(statsB.actualEffort)}h
+                    {t('vs {{hours}}h', { hours: formatNumber(statsB.actualEffort) })}
                   </span>
                 </div>
               </div>
               <div className="mt-4 pt-4 border-t border-hairline flex items-center justify-between text-caption-mono">
                 <span className="text-ink">
-                  Rem: {formatNumber(statsA.remainingWork)}h
+                  {t('Rem: {{hours}}h', { hours: formatNumber(statsA.remainingWork) })}
                 </span>
                 <span className="text-mute">
-                  vs Rem: {formatNumber(statsB.remainingWork)}h
+                  {t('vs Rem: {{hours}}h', { hours: formatNumber(statsB.remainingWork) })}
                 </span>
               </div>
             </div>
@@ -422,7 +424,7 @@ export default function SprintCompareView({
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-caption-mono uppercase text-mute">
-                    PBI DELIVERY
+                    {t('PBI DELIVERY')}
                   </span>
                   <DeltaPill
                     current={statsA.pbiDone}
@@ -441,7 +443,7 @@ export default function SprintCompareView({
               </div>
               <div className="mt-4 pt-4 border-t border-hairline flex items-center justify-between text-caption-mono">
                 <span className="text-ink">
-                  Tasks: {statsA.taskDone}/{statsA.taskTotal}
+                  {t('Tasks: {{done}}/{{total}}', { done: statsA.taskDone, total: statsA.taskTotal })}
                 </span>
                 <span className="text-mute">
                   vs {statsB.taskDone}/{statsB.taskTotal}
@@ -453,11 +455,13 @@ export default function SprintCompareView({
           {/* Work Item Type Side-by-Side Comparison */}
           <div className="bg-canvas rounded-md p-4 sm:p-6 shadow-level-3">
             <div className="text-caption-mono uppercase text-mute">
-              WORK ITEM TYPE COMPARISON
+              {t('WORK ITEM TYPE COMPARISON')}
             </div>
             <h3 className="text-display-sm text-ink mt-0.5 mb-4 sm:mb-5">
-              เปรียบเทียบสัดส่วนการ์ดแยกตามประเภท ({primaryIterObj?.name} vs{' '}
-              {compareIterObj?.name}).
+              {t('Work item breakdown by type ({{primary}} vs {{compare}}).', {
+                primary: primaryIterObj?.name || 'SP A',
+                compare: compareIterObj?.name || 'SP B',
+              })}
             </h3>
 
             <div className="overflow-x-auto">
@@ -465,22 +469,22 @@ export default function SprintCompareView({
                 <thead>
                   <tr className="bg-canvas-soft border-y border-hairline text-left">
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-body">
-                      WORK ITEM TYPE
+                      {t('WORK ITEM TYPE')}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-ink text-right">
-                      {primaryIterObj?.name || 'SP A'} (DONE / TOTAL)
+                      {t('{{name}} (DONE / TOTAL)', { name: primaryIterObj?.name || 'SP A' })}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
-                      {compareIterObj?.name || 'SP B'} (DONE / TOTAL)
+                      {t('{{name}} (DONE / TOTAL)', { name: compareIterObj?.name || 'SP B' })}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-ink text-right">
-                      {primaryIterObj?.name || 'SP A'} EFFORT (P / A)
+                      {t('{{name}} EFFORT (P / A)', { name: primaryIterObj?.name || 'SP A' })}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
-                      {compareIterObj?.name || 'SP B'} EFFORT (P / A)
+                      {t('{{name}} EFFORT (P / A)', { name: compareIterObj?.name || 'SP B' })}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
-                      EFFORT DELTA
+                      {t('EFFORT DELTA')}
                     </th>
                   </tr>
                 </thead>
@@ -533,11 +537,13 @@ export default function SprintCompareView({
           {/* Team Member Velocity Comparison Table */}
           <div className="bg-canvas rounded-md p-4 sm:p-6 shadow-level-3">
             <div className="text-caption-mono uppercase text-mute">
-              INDIVIDUAL VELOCITY BENCHMARK
+              {t('INDIVIDUAL VELOCITY BENCHMARK')}
             </div>
             <h3 className="text-display-sm text-ink mt-0.5 mb-4 sm:mb-5">
-              เปรียบเทียบภาระงานรายบุคคลระหว่าง {primaryIterObj?.name} และ{' '}
-              {compareIterObj?.name}.
+              {t('Individual workload comparison between {{primary}} and {{compare}}.', {
+                primary: primaryIterObj?.name || 'SP A',
+                compare: compareIterObj?.name || 'SP B',
+              })}
             </h3>
 
             <div className="overflow-x-auto">
@@ -545,22 +551,22 @@ export default function SprintCompareView({
                 <thead>
                   <tr className="bg-canvas-soft border-y border-hairline text-left">
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-body">
-                      TEAM MEMBER
+                      {t('TEAM MEMBER')}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-ink text-right">
-                      {primaryIterObj?.name} CARDS
+                      {t('{{name}} CARDS', { name: primaryIterObj?.name || 'SP A' })}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
-                      {compareIterObj?.name} CARDS
+                      {t('{{name}} CARDS', { name: compareIterObj?.name || 'SP B' })}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-ink text-right">
-                      {primaryIterObj?.name} PLANNED / ACTUAL
+                      {t('{{name}} PLANNED / ACTUAL', { name: primaryIterObj?.name || 'SP A' })}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
-                      {compareIterObj?.name} PLANNED / ACTUAL
+                      {t('{{name}} PLANNED / ACTUAL', { name: compareIterObj?.name || 'SP B' })}
                     </th>
                     <th className="py-2.5 px-3 text-caption-mono uppercase text-body text-right">
-                      EFFORT DIFF
+                      {t('EFFORT DIFF')}
                     </th>
                   </tr>
                 </thead>

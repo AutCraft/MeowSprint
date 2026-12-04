@@ -17,6 +17,8 @@ import {
   Lock,
   Sparkles,
   Shield,
+  Globe,
+  Check,
 } from 'lucide-react';
 import logoImg from '../img/Logo.png';
 import {
@@ -29,8 +31,13 @@ import {
   apiFetch,
 } from '../utils/auth.js';
 import { parseUploadedCsvData } from '../utils/csvParser.js';
+import { useI18n, LANG_STORAGE_KEY } from '../i18n/index.jsx';
+import LanguageFlag from './LanguageFlag.jsx';
 
 export default function LoginView({ onLoginSuccess }) {
+  const { t, lang, setLang, languages, languageMeta } = useI18n();
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const langMenuRef = useRef(null);
   const remembered = loadRememberedCreds();
 
   const [enableAccessCode, setEnableAccessCode] = useState(() => {
@@ -92,6 +99,24 @@ export default function LoginView({ onLoginSuccess }) {
   }, []);
 
   useEffect(() => {
+    if (!langMenuOpen) return;
+    const handleClickOutside = (e) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(e.target)) {
+        setLangMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setLangMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [langMenuOpen]);
+
+  useEffect(() => {
     const saved = loadRememberedCreds();
     if (saved) {
       setOrg(saved.org || '');
@@ -135,7 +160,7 @@ export default function LoginView({ onLoginSuccess }) {
     } catch (err) {
       setError(
         err.message ||
-          'ไม่สามารถอ่านไฟล์ CSV ได้ กรุณาตรวจสอบรูปแบบคอลัมน์ในไฟล์ CSV'
+          t('Unable to read the CSV file. Please check the column format.')
       );
     } finally {
       setSubmitting(false);
@@ -157,7 +182,7 @@ export default function LoginView({ onLoginSuccess }) {
     setError(null);
     const cleanCode = accessCode.trim();
     if (!cleanCode) {
-      setError('กรุณากรอก Access Code');
+      setError(t('Please enter an Access Code.'));
       return;
     }
 
@@ -180,7 +205,7 @@ export default function LoginView({ onLoginSuccess }) {
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Access Code ไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง');
+        throw new Error(data.error || t('Invalid Access Code. Please try again.'));
       }
 
       const codeSession = saveCodeSession(
@@ -194,7 +219,7 @@ export default function LoginView({ onLoginSuccess }) {
       }));
       onLoginSuccess(codeSession, teamsRes.teams || []);
     } catch (err) {
-      setError(err.message || 'เกิดข้อผิดพลาดในการตรวจสอบ Access Code');
+      setError(err.message || t('Error verifying Access Code.'));
     } finally {
       setSubmitting(false);
     }
@@ -209,7 +234,7 @@ export default function LoginView({ onLoginSuccess }) {
     const cleanPat = pat.trim();
 
     if (!cleanOrg || !cleanProject || !cleanPat) {
-      setError('กรุณากรอก Organization, Project และ Token (PAT) ให้ครบถ้วน');
+      setError(t('Please fill in Organization, Project, and Token (PAT).'));
       return;
     }
 
@@ -227,7 +252,7 @@ export default function LoginView({ onLoginSuccess }) {
     } catch (err) {
       setError(
         err.message ||
-          'ไม่สามารถเชื่อมต่อ Azure DevOps ได้ กรุณาตรวจสอบ Organization, Project และ Token อีกครั้ง'
+          t('Unable to connect to Azure DevOps. Please check your Organization, Project, and Token.')
       );
     } finally {
       setSubmitting(false);
@@ -236,8 +261,12 @@ export default function LoginView({ onLoginSuccess }) {
 
   const handleClearSaved = () => {
     try {
+      const savedLang = localStorage.getItem(LANG_STORAGE_KEY);
       localStorage.clear();
       sessionStorage.clear();
+      if (savedLang) {
+        localStorage.setItem(LANG_STORAGE_KEY, savedLang);
+      }
     } catch {
       // ignore
     }
@@ -272,14 +301,64 @@ export default function LoginView({ onLoginSuccess }) {
                 </span>
               </div>
               <p className="text-caption-mono text-mute truncate">
-                Upload Azure Boards CSV or connect with Read-Only PAT
+                {t('Upload Azure Boards CSV or connect with Read-Only PAT')}
               </p>
             </div>
           </div>
 
-          <div className="hidden sm:flex items-center gap-2 text-caption-mono text-mute shrink-0">
-            <ShieldCheck className="w-4 h-4 text-link" />
-            <span>CSV Import & Read-Only Azure DevOps API</span>
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="hidden sm:flex items-center gap-2 text-caption-mono text-mute">
+              <ShieldCheck className="w-4 h-4 text-link" />
+              <span>{t('CSV Import & Read-Only Azure DevOps API')}</span>
+            </div>
+
+            {/* Subtle Language Switcher */}
+            <div ref={langMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setLangMenuOpen((v) => !v)}
+                aria-label={t('Language')}
+                title={t('Language')}
+                className="h-8 pl-1.5 pr-2.5 rounded-full bg-canvas-soft hover:bg-canvas-soft-2 border border-hairline text-caption-mono text-ink inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <LanguageFlag code={languageMeta.code} size={18} />
+                <span>{languageMeta.short}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-mute transition-transform ${
+                    langMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {langMenuOpen && (
+                <div className="absolute right-0 top-full mt-1.5 z-50 w-44 bg-canvas rounded-md shadow-level-4 border border-hairline p-1 space-y-0.5">
+                  {languages.map((item) => {
+                    const active = lang === item.code;
+                    return (
+                      <button
+                        key={item.code}
+                        type="button"
+                        onClick={() => {
+                          setLang(item.code);
+                          setLangMenuOpen(false);
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-xs text-left text-caption-mono flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-primary text-on-primary font-medium'
+                            : 'text-body hover:bg-canvas-soft hover:text-ink'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <LanguageFlag code={item.code} size={18} />
+                          <span>{item.nativeLabel}</span>
+                        </span>
+                        {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
@@ -291,15 +370,15 @@ export default function LoginView({ onLoginSuccess }) {
         <div className="relative w-full max-w-xl bg-canvas rounded-lg shadow-level-4 border border-hairline overflow-hidden">
           <div className="p-5 sm:p-8 border-b border-hairline bg-canvas">
             <div className="text-caption-mono uppercase text-mute">
-              MEOWSPRINT · WORKSPACE ENTRY
+              {t('MEOWSPRINT · WORKSPACE ENTRY')}
             </div>
             <h1 className="text-display-md text-ink mt-1.5">
-              เริ่มต้นใช้งาน MeowSprint.
+              {t('Get started with MeowSprint.')}
             </h1>
             <p className="text-body-sm text-body mt-1">
               {enableAccessCode
-                ? 'เข้าใช้งานด้วย Access Code ประจำทีม หรืออัปโหลดไฟล์ CSV จาก Azure Boards เพื่อดูสรุป Sprint ได้ทันที'
-                : 'อัปโหลดไฟล์ CSV จาก Azure Boards หรือเชื่อมต่อด้วย Azure DevOps PAT เพื่อดูสรุป Sprint ได้ทันที'}
+                ? t('Sign in with your team Access Code or upload a CSV export from Azure Boards to view Sprint analytics right away.')
+                : t('Upload a CSV export from Azure Boards or connect with an Azure DevOps PAT to view Sprint analytics right away.')}
             </p>
 
             {/* Login Mode Selector Pills */}
@@ -315,7 +394,7 @@ export default function LoginView({ onLoginSuccess }) {
                   }`}
                 >
                   <Lock className="w-3.5 h-3.5" />
-                  <span>Access Code</span>
+                  <span>{t('Access Code')}</span>
                 </button>
               )}
 
@@ -329,7 +408,7 @@ export default function LoginView({ onLoginSuccess }) {
                 }`}
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>อัปโหลด CSV</span>
+                <span>{t('Upload CSV')}</span>
               </button>
 
               <button
@@ -342,7 +421,7 @@ export default function LoginView({ onLoginSuccess }) {
                 }`}
               >
                 <KeyRound className="w-3.5 h-3.5" />
-                <span>Azure PAT</span>
+                <span>{t('Azure PAT')}</span>
               </button>
             </div>
           </div>
@@ -362,17 +441,17 @@ export default function LoginView({ onLoginSuccess }) {
                   <Shield className="w-4 h-4 shrink-0 mt-0.5 text-link" />
                   <div>
                     <strong className="font-semibold block text-ink">
-                      รหัสผ่านเข้าใช้งาน (Server Environment Protected)
+                      {t('Workspace Access Code (Server Environment Protected)')}
                     </strong>
                     <span>
-                      ใส่รหัส Access Code ที่ได้รับจากทีม เพื่อเข้าถึง Azure Boards และ Sprint Dashboard ได้ทันทีโดยไม่ต้องใส่ PAT หรืออัปโหลดไฟล์
+                      {t('Enter your team Access Code to connect directly to Azure Boards and the Sprint Dashboard without providing a PAT or uploading files.')}
                     </span>
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-caption-mono uppercase text-body mb-1.5">
-                    ACCESS CODE (รหัสผ่านเข้าใช้งาน)
+                    {t('ACCESS CODE')}
                   </label>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-mute absolute left-3.5 top-3" />
@@ -380,7 +459,7 @@ export default function LoginView({ onLoginSuccess }) {
                       type={showAccessCode ? 'text' : 'password'}
                       value={accessCode}
                       onChange={(e) => setAccessCode(e.target.value)}
-                      placeholder="กรอกรหัส Access Code เช่น MEOW-SEC-..."
+                      placeholder={t('Enter Access Code, e.g. MEOW-SEC-...')}
                       required
                       autoFocus
                       className="w-full h-10 pl-10 pr-10 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm font-mono"
@@ -389,7 +468,7 @@ export default function LoginView({ onLoginSuccess }) {
                       type="button"
                       onClick={() => setShowAccessCode((v) => !v)}
                       className="absolute right-3 top-2.5 text-mute hover:text-ink"
-                      title={showAccessCode ? 'ซ่อนรหัส' : 'แสดงรหัส'}
+                      title={showAccessCode ? t('Hide code') : t('Show code')}
                     >
                       {showAccessCode ? (
                         <EyeOff className="w-4 h-4" />
@@ -408,7 +487,7 @@ export default function LoginView({ onLoginSuccess }) {
                       onChange={(e) => setRememberMe(e.target.checked)}
                       className="rounded-xs border-hairline text-primary focus:ring-0"
                     />
-                    <span>จดจำการเข้าสู่ระบบในอุปกรณ์นี้</span>
+                    <span>{t('Remember sign-in on this device')}</span>
                   </label>
                 </div>
 
@@ -418,10 +497,10 @@ export default function LoginView({ onLoginSuccess }) {
                   className="w-full h-10 rounded-sm bg-primary text-on-primary hover:bg-ink/90 text-body-sm-strong font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
                 >
                   {submitting ? (
-                    <span>กำลังตรวจสอบรหัส...</span>
+                    <span>{t('Verifying access code...')}</span>
                   ) : (
                     <>
-                      <span>เข้าสู่ระบบด้วย Access Code</span>
+                      <span>{t('Sign in with Access Code')}</span>
                       <ArrowRight className="w-4 h-4" />
                     </>
                   )}
@@ -435,7 +514,7 @@ export default function LoginView({ onLoginSuccess }) {
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-caption-mono uppercase text-ink font-medium flex items-center gap-1.5">
                     <FileSpreadsheet className="w-4 h-4 text-link" />
-                    <span>อัปโหลดไฟล์ CSV (Azure Boards Query / Backlog)</span>
+                    <span>{t('Upload CSV File (Azure Boards Query / Backlog)')}</span>
                   </span>
                   <span className="text-caption-mono text-mute">.CSV UTF-8</span>
                 </div>
@@ -473,13 +552,13 @@ export default function LoginView({ onLoginSuccess }) {
                     <Upload className="w-5 h-5" />
                   </div>
                   <div className="text-body-md-strong text-ink">
-                    คลิกเพื่อเลือกไฟล์ CSV หรือลากไฟล์มาวางที่นี่
+                    {t('Click to select a CSV file or drag and drop here')}
                   </div>
                   <p className="text-caption text-body mt-1">
-                    รองรับไฟล์ CSV จาก Azure Boards Query / Backlog หรือไฟล์ที่ Export จาก MeowSprint
+                    {t('Supports Azure Boards Query / Backlog CSV exports or files exported from MeowSprint')}
                   </p>
                   <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-pill bg-primary text-on-primary text-body-sm-strong">
-                    <span>เลือกไฟล์ .CSV จากเครื่อง</span>
+                    <span>{t('Choose .CSV File')}</span>
                     <ArrowRight className="w-4 h-4" />
                   </div>
                 </div>
@@ -497,10 +576,10 @@ export default function LoginView({ onLoginSuccess }) {
                     <Lock className="w-4 h-4 shrink-0 mt-0.5" />
                     <div>
                       <strong className="font-semibold block text-ink">
-                        คำแนะนำเพื่อความปลอดภัย: กรุณาใช้ Token สิทธิ์เฉพาะ Read-Only เท่านั้น
+                        {t('Security recommendation: Use a Read-Only token only')}
                       </strong>
                       <span>
-                        เมื่อสร้าง Personal Access Token (PAT) ใน Azure DevOps ให้ติ๊กเลือกเฉพาะสิทธิ์การอ่าน (Read) ได้แก่{' '}
+                        {t('When creating a Personal Access Token (PAT) in Azure DevOps, select only Read scopes:')}{' '}
                         <code className="font-mono bg-canvas px-1 py-0.5 rounded-xs border border-hairline text-ink">
                           Work Items (Read)
                         </code>
@@ -508,11 +587,11 @@ export default function LoginView({ onLoginSuccess }) {
                         <code className="font-mono bg-canvas px-1 py-0.5 rounded-xs border border-hairline text-ink">
                           Code (Read)
                         </code>{' '}
-                        และ{' '}
+                        {t('and')}{' '}
                         <code className="font-mono bg-canvas px-1 py-0.5 rounded-xs border border-hairline text-ink">
                           Build (Read)
                         </code>{' '}
-                        เท่านั้น ห้ามเปิดสิทธิ์ Write/Manage
+                        {t('only. Do not grant Write/Manage permissions.')}
                       </span>
                     </div>
                   </div>
@@ -520,7 +599,7 @@ export default function LoginView({ onLoginSuccess }) {
                   {/* 1. Organization */}
                   <div>
                     <label className="block text-caption-mono uppercase text-body mb-1.5">
-                      1. ORGANIZATION NAME (หรือวาง URL ของ Azure DevOps)
+                      {t('1. ORGANIZATION NAME (or paste Azure DevOps URL)')}
                     </label>
                     <div className="relative">
                       <Building2 className="w-4 h-4 text-mute absolute left-3.5 top-3" />
@@ -528,7 +607,7 @@ export default function LoginView({ onLoginSuccess }) {
                         type="text"
                         value={org}
                         onChange={(e) => handleOrgChange(e.target.value)}
-                        placeholder="กรอกชื่อ Organization หรือวาง URL..."
+                        placeholder={t('Enter Organization name or paste URL...')}
                         autoComplete="organization"
                         required
                         className="w-full h-10 pl-10 pr-3 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm font-mono"
@@ -539,7 +618,7 @@ export default function LoginView({ onLoginSuccess }) {
                   {/* 2. Project */}
                   <div>
                     <label className="block text-caption-mono uppercase text-body mb-1.5">
-                      2. PROJECT NAME
+                      {t('2. PROJECT NAME')}
                     </label>
                     <div className="relative">
                       <FolderKanban className="w-4 h-4 text-mute absolute left-3.5 top-3" />
@@ -547,7 +626,7 @@ export default function LoginView({ onLoginSuccess }) {
                         type="text"
                         value={project}
                         onChange={(e) => setProject(e.target.value)}
-                        placeholder="กรอกชื่อ Project..."
+                        placeholder={t('Enter Project name...')}
                         required
                         className="w-full h-10 pl-10 pr-3 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm font-mono"
                       />
@@ -558,7 +637,7 @@ export default function LoginView({ onLoginSuccess }) {
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
                       <label className="block text-caption-mono uppercase text-body">
-                        3. PERSONAL ACCESS TOKEN (เฉพาะสิทธิ์ READ เท่านั้น)
+                        {t('3. PERSONAL ACCESS TOKEN (READ-ONLY SCOPE)')}
                       </label>
                       <a
                         href="https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops&tabs=Windows"
@@ -566,7 +645,7 @@ export default function LoginView({ onLoginSuccess }) {
                         rel="noreferrer"
                         className="text-caption-mono text-link hover:underline"
                       >
-                        วิธีสร้าง Token (Read-Only) ↗
+                        {t('How to create a Read-Only Token ↗')}
                       </a>
                     </div>
                     <div className="relative">
@@ -575,7 +654,7 @@ export default function LoginView({ onLoginSuccess }) {
                         type={showPat ? 'text' : 'password'}
                         value={pat}
                         onChange={(e) => setPat(e.target.value)}
-                        placeholder="กรอก Personal Access Token (Read-only)..."
+                        placeholder={t('Enter Personal Access Token (Read-only)...')}
                         required
                         className="w-full h-10 pl-10 pr-10 rounded-sm bg-canvas text-ink border border-hairline focus:border-ink focus:outline-none text-body-sm font-mono"
                       />
@@ -583,7 +662,7 @@ export default function LoginView({ onLoginSuccess }) {
                         type="button"
                         onClick={() => setShowPat((v) => !v)}
                         className="absolute right-3 top-2.5 text-mute hover:text-ink"
-                        title={showPat ? 'ซ่อน Token' : 'แสดง Token'}
+                        title={showPat ? t('Hide Token') : t('Show Token')}
                       >
                         {showPat ? (
                           <EyeOff className="w-4 h-4" />
@@ -604,7 +683,7 @@ export default function LoginView({ onLoginSuccess }) {
                         className="w-4 h-4 mt-0.5 sm:mt-0 rounded-xs border-hairline text-ink focus:ring-0 accent-black shrink-0"
                       />
                       <span className="text-body-sm text-ink">
-                        จำค่าไว้ในเครื่องนี้
+                        {t('Remember on this device')}
                       </span>
                     </label>
 
@@ -615,7 +694,7 @@ export default function LoginView({ onLoginSuccess }) {
                         className="text-caption-mono text-error-deep hover:underline inline-flex items-center gap-1 shrink-0 self-end sm:self-auto"
                       >
                         <Trash2 className="w-3 h-3" />
-                        <span>ล้างค่าที่จำไว้</span>
+                        <span>{t('Clear saved credentials')}</span>
                       </button>
                     )}
                   </div>
@@ -629,11 +708,11 @@ export default function LoginView({ onLoginSuccess }) {
                     {submitting ? (
                       <>
                         <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                        <span>กำลังเชื่อมต่อ Azure DevOps...</span>
+                        <span>{t('Connecting to Azure DevOps...')}</span>
                       </>
                     ) : (
                       <>
-                        <span>เข้าสู่ระบบด้วย Read-Only Token</span>
+                        <span>{t('Sign in with Read-Only Token')}</span>
                         <ArrowRight className="w-4 h-4" />
                       </>
                     )}
@@ -645,9 +724,9 @@ export default function LoginView({ onLoginSuccess }) {
         </main>
 
       <footer className="py-4 px-4 text-center text-caption-mono text-mute border-t border-hairline bg-canvas flex flex-wrap items-center justify-center gap-2.5">
-        <span>ข้อมูล CSV และ Token จะถูกประมวลผลบนเบราว์เซอร์ของคุณอย่างปลอดภัย</span>
+        <span>{t('CSV files and tokens are processed securely in your browser.')}</span>
         <span className="px-2 py-0.5 rounded-full bg-link-bg-soft/70 text-link-deep text-caption-mono font-semibold border border-link/30">
-          Beta 1.2
+          Beta 1.3
         </span>
       </footer>
     </div>

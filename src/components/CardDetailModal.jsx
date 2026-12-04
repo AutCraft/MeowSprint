@@ -27,8 +27,11 @@ import {
   getDisplayStateLabel,
 } from '../utils/workItemHelpers.js';
 import { WorkItemTypeBadge, DelayBadge } from './TeamScheduleView.jsx';
+import { useI18n } from '../i18n/index.jsx';
 
 export default function CardDetailModal({ item, onClose, config }) {
+  const { t } = useI18n();
+
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') onClose();
@@ -49,10 +52,10 @@ export default function CardDetailModal({ item, onClose, config }) {
   const getTestResultBadgeClass = (result) => {
     const lower = String(result || '').trim().toLowerCase();
     if (!lower) return 'bg-canvas-soft-2 text-mute border border-hairline';
-    if (lower.includes('pass') || lower.includes('ผ่าน')) {
+    if (lower.includes('pass')) {
       return 'bg-success-soft text-success-deep border border-success/30';
     }
-    if (lower.includes('fail') || lower.includes('ไม่ผ่าน')) {
+    if (lower.includes('fail')) {
       return 'bg-error-soft text-error-deep border border-error/30';
     }
     if (lower.includes('block') || lower.includes('hold')) {
@@ -61,14 +64,12 @@ export default function CardDetailModal({ item, onClose, config }) {
     return 'bg-violet-soft text-violet-deep border border-violet/30';
   };
 
-  const assigneeName =
+  const rawAssigneeName =
     item.assignedTo?.name ||
-    (typeof item.assignedTo === 'string' ? item.assignedTo : '') ||
-    'Unassigned';
+    (typeof item.assignedTo === 'string' ? item.assignedTo : '');
   const isUnassigned =
-    !assigneeName ||
-    assigneeName.toLowerCase() === 'unassigned' ||
-    assigneeName.includes('ยังไม่กำหนด');
+    !rawAssigneeName || rawAssigneeName.trim().toLowerCase() === 'unassigned';
+  const assigneeName = isUnassigned ? t('Unassigned') : rawAssigneeName;
 
   const initials = isUnassigned
     ? '?'
@@ -117,7 +118,7 @@ export default function CardDetailModal({ item, onClose, config }) {
               {isReview && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning-deep border border-warning/40 text-caption-mono font-medium">
                   <Eye className="w-3 h-3" />
-                  {isQaReview ? 'รอ QA ตรวจ' : cardHasPr ? 'Review (PR)' : 'Review'}
+                  {isQaReview ? t('Awaiting QA Review') : cardHasPr ? t('Review (PR)') : t('Review')}
                 </span>
               )}
             </div>
@@ -130,7 +131,7 @@ export default function CardDetailModal({ item, onClose, config }) {
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-xs text-mute hover:text-ink hover:bg-canvas-soft border border-hairline shrink-0"
-            title="ปิดหน้าต่าง (Esc)"
+            title={t('Close window (Esc)')}
           >
             <X className="w-5 h-5" />
           </button>
@@ -141,19 +142,19 @@ export default function CardDetailModal({ item, onClose, config }) {
           {/* Status & Delay Banner */}
           <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-sm bg-canvas-soft border border-hairline">
             <div className="flex items-center gap-2 text-caption-mono text-mute">
-              <span>สถานะความล่าช้า:</span>
+              <span>{t('Delay status:')}</span>
               <DelayBadge item={item} />
             </div>
             {Number(item.delayDays) > 0 && item.delayStatus === 'overdue' && (
               <span className="text-caption-mono text-error-deep font-semibold flex items-center gap-1">
                 <AlertTriangle className="w-3.5 h-3.5" />
-                ล่าช้ากว่ากำหนด {item.delayDays} วัน
+                {t('Overdue by {{days}} days', { days: item.delayDays })}
               </span>
             )}
             {cardHasPr && (
               <span className="text-caption-mono text-link font-medium flex items-center gap-1">
                 <GitPullRequest className="w-3.5 h-3.5" />
-                มีการเปิด Pull Request แล้ว
+                {t('Pull Request opened')}
               </span>
             )}
           </div>
@@ -163,12 +164,12 @@ export default function CardDetailModal({ item, onClose, config }) {
             <div>
               <div className="text-caption-mono uppercase text-mute mb-2 flex items-center gap-1.5">
                 <FlaskConical className="w-3.5 h-3.5 text-violet" />
-                <span>TEST RESULT & TYPE (ผลการทดสอบ)</span>
+                <span>{t('Test Result & Type')}</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="p-3 rounded-sm bg-canvas-soft border border-hairline">
                   <div className="text-[10px] font-mono text-mute uppercase">
-                    TEST RESULT
+                    {t('Test Result')}
                   </div>
                   <div className="mt-1.5">
                     <span
@@ -176,13 +177,13 @@ export default function CardDetailModal({ item, onClose, config }) {
                         item.testResult
                       )}`}
                     >
-                      {item.testResult || 'ยังไม่ระบุผล'}
+                      {item.testResult || t('Not specified')}
                     </span>
                   </div>
                 </div>
                 <div className="p-3 rounded-sm bg-canvas-soft border border-hairline">
                   <div className="text-[10px] font-mono text-mute uppercase">
-                    TEST TYPE
+                    {t('Test Type')}
                   </div>
                   <div className="text-body-sm-strong font-mono text-ink mt-1.5">
                     {item.testType || '—'}
@@ -193,12 +194,12 @@ export default function CardDetailModal({ item, onClose, config }) {
           ) : (
             <div>
               <div className="text-caption-mono uppercase text-mute mb-2">
-                HOURS & EFFORT (ชั่วโมงการทำงาน)
+                {t('Hours & Effort')}
               </div>
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="p-3 rounded-sm bg-canvas-soft border border-hairline">
                   <div className="text-[10px] font-mono text-mute uppercase">
-                    PLANNED EFFORT
+                    {t('Planned Effort')}
                   </div>
                   <div className="text-body-md-strong font-mono text-ink mt-0.5">
                     {formatNumber(item.plannedEffort)}h
@@ -206,7 +207,7 @@ export default function CardDetailModal({ item, onClose, config }) {
                 </div>
                 <div className="p-3 rounded-sm bg-canvas-soft border border-hairline">
                   <div className="text-[10px] font-mono text-mute uppercase">
-                    ACTUAL EFFORT
+                    {t('Actual Effort')}
                   </div>
                   <div className="text-body-md-strong font-mono text-ink mt-0.5">
                     {formatNumber(item.actualEffort)}h
@@ -214,7 +215,7 @@ export default function CardDetailModal({ item, onClose, config }) {
                 </div>
                 <div className="p-3 rounded-sm bg-canvas-soft border border-hairline">
                   <div className="text-[10px] font-mono text-mute uppercase">
-                    REMAINING WORK
+                    {t('Remaining Work')}
                   </div>
                   <div className="text-body-md-strong font-mono text-ink mt-0.5">
                     {formatNumber(item.remainingWork)}h
@@ -230,7 +231,7 @@ export default function CardDetailModal({ item, onClose, config }) {
             <div className="space-y-1.5 p-3 rounded-sm bg-canvas border border-hairline">
               <div className="text-caption-mono uppercase text-mute flex items-center gap-1.5">
                 <User className="w-3.5 h-3.5" />
-                <span>ผู้รับผิดชอบ (ASSIGNED TO)</span>
+                <span>{t('Assigned To')}</span>
               </div>
               <div className="flex items-center gap-3 pt-1">
                 {item.assignedTo?.avatar && !avatarImgError ? (
@@ -263,24 +264,24 @@ export default function CardDetailModal({ item, onClose, config }) {
               <div className="space-y-1.5 p-3 rounded-sm bg-canvas border border-hairline">
                 <div className="text-caption-mono uppercase text-mute flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5" />
-                  <span>กำหนดเวลา (SCHEDULE)</span>
+                  <span>{t('Schedule')}</span>
                 </div>
                 <div className="space-y-1 text-caption-mono pt-1 text-body">
                   <div className="flex justify-between">
-                    <span className="text-mute">วันเริ่มต้น:</span>
+                    <span className="text-mute">{t('Start Date:')}</span>
                     <span className="text-ink font-medium">
                       {formatDateShort(item.startDate || item.rawStartDate)}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-mute">วันครบกำหนด (Due):</span>
+                    <span className="text-mute">{t('Due Date:')}</span>
                     <span className="text-ink font-medium">
                       {formatDateShort(item.dueDate || item.finishDate || item.rawFinishDate)}
                     </span>
                   </div>
                   {item.closedDate && (
                     <div className="flex justify-between">
-                      <span className="text-mute">วันที่ปิด (Closed):</span>
+                      <span className="text-mute">{t('Closed Date:')}</span>
                       <span className="text-success-deep font-medium">
                         {formatDateShort(item.closedDate)}
                       </span>
@@ -296,7 +297,7 @@ export default function CardDetailModal({ item, onClose, config }) {
             <div className="p-3.5 rounded-sm bg-canvas border border-hairline space-y-2">
               <div className="text-caption-mono uppercase text-mute flex items-center gap-1.5 font-semibold">
                 <ListChecks className="w-3.5 h-3.5 text-violet" />
-                <span>TEST STEPS (ขั้นตอนการทดสอบ)</span>
+                <span>{t('Test Steps')}</span>
               </div>
               {Array.isArray(item.testSteps) && item.testSteps.length > 0 ? (
                 <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
@@ -316,7 +317,7 @@ export default function CardDetailModal({ item, onClose, config }) {
                       {step.expected && (
                         <div className="pl-7 text-caption text-body whitespace-pre-wrap leading-relaxed border-t border-hairline/60 pt-1">
                           <span className="font-mono text-[10px] uppercase text-success-deep font-semibold mr-1.5">
-                            Expected:
+                            {t('Expected:')}
                           </span>
                           {step.expected}
                         </div>
@@ -330,7 +331,7 @@ export default function CardDetailModal({ item, onClose, config }) {
                 </div>
               ) : (
                 <div className="text-caption text-mute italic">
-                  ยังไม่มีข้อมูล Test Steps ในการ์ดนี้
+                  {t('No test steps recorded for this card yet.')}
                 </div>
               )}
             </div>
@@ -341,7 +342,7 @@ export default function CardDetailModal({ item, onClose, config }) {
             <div className="p-3.5 rounded-sm bg-canvas border border-hairline space-y-1.5">
               <div className="text-caption-mono uppercase text-mute flex items-center gap-1.5 font-semibold">
                 <FileText className="w-3.5 h-3.5 text-link" />
-                <span>รายละเอียดงาน (DESCRIPTION)</span>
+                <span>{t('Description')}</span>
               </div>
               <div className="text-body-sm text-ink whitespace-pre-wrap leading-relaxed max-h-48 overflow-y-auto pr-1">
                 {item.description}
@@ -354,7 +355,7 @@ export default function CardDetailModal({ item, onClose, config }) {
             <div className="p-3.5 rounded-sm bg-canvas border border-hairline space-y-1.5">
               <div className="text-caption-mono uppercase text-mute flex items-center gap-1.5 font-semibold">
                 <CheckCircle2 className="w-3.5 h-3.5 text-success" />
-                <span>ACCEPTANCE CRITERIA (เงื่อนไขการตรวจรับ)</span>
+                <span>{t('Acceptance Criteria')}</span>
               </div>
               <div className="text-body-sm text-ink whitespace-pre-wrap leading-relaxed max-h-40 overflow-y-auto pr-1">
                 {item.acceptanceCriteria}
@@ -366,15 +367,15 @@ export default function CardDetailModal({ item, onClose, config }) {
           <div className="p-3 rounded-sm bg-canvas border border-hairline space-y-2 text-caption-mono">
             <div className="flex items-center gap-1.5 text-mute uppercase">
               <FolderKanban className="w-3.5 h-3.5" />
-              <span>PATHS</span>
+              <span>{t('Paths')}</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-caption">
               <div>
-                <span className="text-mute block text-[10px]">AREA PATH:</span>
+                <span className="text-mute block text-[10px] uppercase">{t('Area Path:')}</span>
                 <span className="text-ink font-mono break-all">{item.areaPath || '—'}</span>
               </div>
               <div>
-                <span className="text-mute block text-[10px]">ITERATION PATH:</span>
+                <span className="text-mute block text-[10px] uppercase">{t('Iteration Path:')}</span>
                 <span className="text-ink font-mono break-all">{item.iterationPath || '—'}</span>
               </div>
             </div>
@@ -385,15 +386,15 @@ export default function CardDetailModal({ item, onClose, config }) {
             <div>
               <div className="text-caption-mono uppercase text-mute mb-1.5 flex items-center gap-1.5">
                 <Tag className="w-3.5 h-3.5" />
-                <span>TAGS</span>
+                <span>{t('Tags')}</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {item.tags.map((t, idx) => (
+                {item.tags.map((tag, idx) => (
                   <span
                     key={idx}
                     className="px-2 py-0.5 rounded-full bg-canvas-soft border border-hairline text-caption-mono text-body"
                   >
-                    #{t}
+                    #{tag}
                   </span>
                 ))}
               </div>
@@ -410,12 +411,12 @@ export default function CardDetailModal({ item, onClose, config }) {
               rel="noreferrer"
               className="h-9 px-4 rounded-sm bg-primary text-on-primary hover:bg-ink/90 text-body-sm-strong inline-flex items-center gap-2 transition-colors shadow-level-1"
             >
-              <span>เปิดดู / แก้ไขใน Azure DevOps</span>
+              <span>{t('View / Edit in Azure DevOps')}</span>
               <ExternalLink className="w-4 h-4" />
             </a>
           ) : (
             <span className="text-caption-mono text-mute">
-              (โหมด CSV · ไม่ระบุ URL ต้นทาง)
+              {t('(CSV mode · Source URL not specified)')}
             </span>
           )}
         </div>

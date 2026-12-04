@@ -6,6 +6,7 @@ import {
   diffDaysBetweenKeys,
   stripHtml,
 } from './workItemHelpers.js';
+import { translate } from '../i18n/index.jsx';
 
 // Parse RFC4180 CSV text into rows of string arrays
 export function parseCsvRows(csvText) {
@@ -82,7 +83,7 @@ function cleanAssigneeName(rawVal) {
 export function parseUploadedCsvData(csvText, fileName = 'Uploaded Sprint CSV') {
   const rows = parseCsvRows(csvText);
   if (rows.length < 2) {
-    throw new Error('ไฟล์ CSV ไม่มีข้อมูลการ์ด หรือรูปแบบไม่ถูกต้อง');
+    throw new Error(translate('CSV file has no work item rows or invalid format.'));
   }
 
   const rawHeaders = rows[0];

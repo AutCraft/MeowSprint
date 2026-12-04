@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { ChevronDown, Check, Search, X } from 'lucide-react';
+import { useI18n } from '../i18n/index.jsx';
 
 export default function CustomDropdown({
   label,
@@ -7,7 +8,7 @@ export default function CustomDropdown({
   value,
   onChange,
   multiple = false,
-  placeholder = 'เลือกตัวเลือก...',
+  placeholder,
   searchable = false,
   disabled = false,
   icon: Icon = null,
@@ -17,6 +18,8 @@ export default function CustomDropdown({
   align = 'left',
   renderOption = null,
 }) {
+  const { t } = useI18n();
+  const resolvedPlaceholder = placeholder ?? t('Select an option...');
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const containerRef = useRef(null);
@@ -81,7 +84,7 @@ export default function CustomDropdown({
   const selectedLabel = useMemo(() => {
     if (multiple) {
       const selectedList = Array.isArray(value) ? value : [];
-      if (selectedList.length === 0) return placeholder;
+      if (selectedList.length === 0) return resolvedPlaceholder;
       if (selectedList.length === 1) {
         const found = normalizedOptions.find((o) => o.value === selectedList[0]);
         return found ? found.label : selectedList[0];
@@ -90,14 +93,14 @@ export default function CustomDropdown({
         selectedList.length === normalizedOptions.length &&
         normalizedOptions.length > 1
       ) {
-        return `ทั้งหมด (${normalizedOptions.length} รายการ)`;
+        return t('All ({{count}} items)', { count: normalizedOptions.length });
       }
-      return `${selectedList.length} รายการที่เลือก`;
+      return t('{{count}} selected', { count: selectedList.length });
     }
 
     const found = normalizedOptions.find((o) => o.value === value);
-    return found ? found.label : placeholder;
-  }, [multiple, value, normalizedOptions, placeholder]);
+    return found ? found.label : resolvedPlaceholder;
+  }, [multiple, value, normalizedOptions, resolvedPlaceholder, t]);
 
   const handleSelect = (optValue) => {
     if (multiple) {
@@ -167,7 +170,7 @@ export default function CustomDropdown({
           {multiple && (
             <div className="flex items-center justify-between px-2 py-1.5 border-b border-hairline mb-1 text-caption-mono">
               <span className="text-mute">
-                เลือกได้หลายรายการ ({Array.isArray(value) ? value.length : 0})
+                {t('Multi-select ({{count}})', { count: Array.isArray(value) ? value.length : 0 })}
               </span>
               <div className="flex items-center gap-2.5">
                 <button
@@ -175,7 +178,7 @@ export default function CustomDropdown({
                   onClick={handleSelectAll}
                   className="text-link hover:underline font-medium"
                 >
-                  เลือกทั้งหมด
+                  {t('Select all')}
                 </button>
                 <span className="text-hairline">|</span>
                 <button
@@ -183,7 +186,7 @@ export default function CustomDropdown({
                   onClick={handleClearAll}
                   className="text-mute hover:text-ink"
                 >
-                  ล้าง
+                  {t('Clear')}
                 </button>
               </div>
             </div>
@@ -198,7 +201,7 @@ export default function CustomDropdown({
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="ค้นหา..."
+                  placeholder={t('Search...')}
                   className="w-full h-8 pl-8 pr-7 rounded-xs bg-canvas-soft text-ink text-caption font-mono border border-hairline focus:border-ink focus:outline-none"
                   autoFocus
                 />
@@ -219,7 +222,7 @@ export default function CustomDropdown({
           <div className="max-h-60 overflow-y-auto space-y-0.5">
             {filteredOptions.length === 0 ? (
               <div className="py-4 text-center text-caption-mono text-mute">
-                ไม่พบรายการ
+                {t('No items found')}
               </div>
             ) : (
               filteredOptions.map((opt) => {

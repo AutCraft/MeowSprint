@@ -17,6 +17,7 @@ import {
   formatNumber,
   formatShortDate,
 } from '../utils/workItemHelpers.js';
+import { useI18n } from '../i18n/index.jsx';
 
 function findMatchingRange(dayKey, ranges = []) {
   if (!dayKey || !ranges || ranges.length === 0) return null;
@@ -39,9 +40,11 @@ export default function MemberProfileModal({
   iterationName: propIterationName,
   onClose,
 }) {
+  const { t, intlLocale } = useI18n();
+
   if (!member) return null;
 
-  const iterationName = propIterationName || iteration?.name || 'Sprint';
+  const iterationName = propIterationName || iteration?.name || t('Sprint');
   const todayKey = useMemo(() => toDateKey(new Date()), []);
 
   // Build sprint working days from propSprintDays or iteration dates
@@ -103,14 +106,14 @@ export default function MemberProfileModal({
         const holidayName = isTeamHoliday
           ? (typeof customOverride === 'string' && customOverride.trim()
               ? customOverride.trim()
-              : matchedHoliday?.name || 'วันหยุดที่เลือกเพิ่มเติม')
+              : matchedHoliday?.name || t('Additional Holiday'))
           : null;
 
         days.push({
           key,
           dayNumber: cursor.getDate(),
-          weekdayShort: cursor.toLocaleDateString('th-TH', { weekday: 'short' }),
-          monthShort: cursor.toLocaleDateString('th-TH', { month: 'short' }),
+          weekdayShort: cursor.toLocaleDateString(intlLocale, { weekday: 'short' }),
+          monthShort: cursor.toLocaleDateString(intlLocale, { month: 'short' }),
           isWeekend: false,
           isTeamHoliday,
           holidayName,
@@ -121,7 +124,7 @@ export default function MemberProfileModal({
       count++;
     }
     return days;
-  }, [propSprintDays, iteration, member, teamDaysOff, customHolidaysMap, todayKey]);
+  }, [propSprintDays, iteration, member, teamDaysOff, customHolidaysMap, todayKey, intlLocale, t]);
 
   // Compute daily activity breakdown for this member
   const dailyBreakdown = useMemo(() => {
@@ -264,7 +267,7 @@ export default function MemberProfileModal({
                 </span>
               </div>
               <p className="text-caption-mono text-mute truncate mt-0.5">
-                {member.email || 'Team Member Profile · สรุปภาระงานและตารางงานรายวัน'}
+                {member.email || t('Team Member Profile · Workload & daily schedule summary')}
               </p>
             </div>
           </div>
@@ -273,7 +276,7 @@ export default function MemberProfileModal({
             type="button"
             onClick={onClose}
             className="w-8 h-8 rounded-full bg-canvas hover:bg-canvas-soft-2 border border-hairline flex items-center justify-center text-body hover:text-ink transition-colors shrink-0"
-            aria-label="Close modal"
+            aria-label={t('Close modal')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -285,7 +288,7 @@ export default function MemberProfileModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
             <div className="p-3.5 rounded-md bg-canvas-soft border border-hairline">
               <div className="text-caption-mono uppercase text-mute">
-                การ์ดงานทั้งหมด
+                {t('Total Cards')}
               </div>
               <div className="flex items-baseline gap-2 mt-1">
                 <span className="text-display-md text-ink font-mono">
@@ -296,40 +299,45 @@ export default function MemberProfileModal({
                 </span>
               </div>
               <div className="text-[11px] font-mono text-mute mt-1">
-                กำลังทำ {stats.inProgress} · Review {stats.review} · รอทำ {stats.todo}
+                {t('In Progress {{inProgress}} · Review {{review}} · To Do {{todo}}', {
+                  inProgress: stats.inProgress,
+                  review: stats.review,
+                  todo: stats.todo,
+                })}
               </div>
             </div>
 
             <div className="p-3.5 rounded-md bg-primary text-on-primary">
               <div className="text-caption-mono uppercase text-mute">
-                ชั่วโมงงานรวม (PLANNED / ACTUAL)
+                {t('Total Work Hours (Planned / Actual)')}
               </div>
               <div className="flex items-baseline gap-2 mt-1">
                 <span className="text-display-md text-on-primary font-mono">
                   {formatNumber(stats.plannedEffort)}h
                 </span>
                 <span className="text-caption-mono text-cyan">
-                  จริง {formatNumber(stats.actualEffort)}h
+                  {t('Actual {{hours}}h', { hours: formatNumber(stats.actualEffort) })}
                 </span>
               </div>
               <div className="text-[11px] font-mono text-mute mt-1">
-                เสร็จแล้ว {formatNumber(stats.doneEffort)}h · เหลือต้องทำ{' '}
+                {t('Completed {{hours}}h', { hours: formatNumber(stats.doneEffort) })} ·{' '}
+                {t('Remaining')}{' '}
                 <strong className="text-warning">{formatNumber(stats.remainingEffort)}h</strong>
               </div>
             </div>
 
             <div className="p-3.5 rounded-md bg-canvas-soft border border-hairline">
               <div className="text-caption-mono uppercase text-mute">
-                SPRINT CAPACITY & วันทำงาน
+                {t('Sprint Capacity & Working Days')}
               </div>
               <div className="flex items-baseline gap-2 mt-1">
                 <span className="text-display-md text-ink font-mono">
                   {formatNumber(member.totalCapacityHours || activeWorkDaysCount * 6)}h
                 </span>
-                <span className="text-caption text-body">ทั้ง Sprint</span>
+                <span className="text-caption text-body">{t('Full Sprint')}</span>
               </div>
               <div className="text-[11px] font-mono text-mute mt-1">
-                เหลือเวลาทำงาน{' '}
+                {t('Remaining capacity')}{' '}
                 <strong className="text-ink">
                   {formatNumber(
                     member.remainingCapacityHours ??
@@ -338,13 +346,15 @@ export default function MemberProfileModal({
                   )}
                   h
                 </strong>
-                {member.leaveDaysCount > 0 ? ` · ลา ${member.leaveDaysCount} วัน` : ''}
+                {member.leaveDaysCount > 0
+                  ? ` · ${t('Leave {{days}}d', { days: member.leaveDaysCount })}`
+                  : ''}
               </div>
             </div>
 
             <div className="p-3.5 rounded-md bg-canvas-soft border border-hairline">
               <div className="text-caption-mono uppercase text-mute">
-                สัดส่วนประเภทการ์ด
+                {t('Card Type Breakdown')}
               </div>
               <div className="flex flex-wrap items-center gap-1.5 mt-2">
                 {stats.byType.task > 0 && (
@@ -371,19 +381,21 @@ export default function MemberProfileModal({
             </div>
           </div>
 
-          {/* 2. Daily Log Breakdown: ทำอะไรไปวันไหน กี่ชม. */}
+          {/* 2. Daily Log Breakdown: Daily activities & hours */}
           {dailyBreakdown.length > 0 && (
             <div className="border border-hairline rounded-md overflow-hidden">
               <div className="px-3.5 sm:px-4 py-3 bg-canvas-soft border-b border-hairline flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Calendar className="w-4 h-4 text-link shrink-0" />
                   <h3 className="text-body-sm-strong text-ink">
-                    สรุปการทำงานรายวัน (ใครทำอะไร วันไหน กี่ชม.)
+                    {t('Daily Activity Summary (Tasks & Hours per Day)')}
                   </h3>
                 </div>
                 <span className="text-caption-mono text-mute">
-                  รวมทั้งสิ้น Planned {formatNumber(stats.plannedEffort)} ชม. · Actual{' '}
-                  {formatNumber(stats.actualEffort)} ชม.
+                  {t('Total Planned {{planned}}h · Actual {{actual}}h', {
+                    planned: formatNumber(stats.plannedEffort),
+                    actual: formatNumber(stats.actualEffort),
+                  })}
                 </span>
               </div>
 
@@ -405,17 +417,17 @@ export default function MemberProfileModal({
                       </span>
                       {day.isToday && (
                         <span className="px-1.5 py-0.2 rounded-full bg-link text-white font-mono text-[10px]">
-                          วันนี้
+                          {t('Today')}
                         </span>
                       )}
                       {day.isTeamHoliday && (
                         <span className="px-2 py-0.5 rounded-full bg-error-soft text-error-deep font-mono text-[10px]">
-                          หยุด
+                          {t('Holiday')}
                         </span>
                       )}
                       {day.isPersonalLeave && (
                         <span className="px-2 py-0.5 rounded-full bg-error-soft text-error-deep font-mono text-[10px]">
-                          ลา
+                          {t('Leave')}
                         </span>
                       )}
                     </div>
@@ -423,7 +435,7 @@ export default function MemberProfileModal({
                     <div className="flex-1 min-w-0">
                       {day.items.length === 0 ? (
                         <span className="text-caption text-mute">
-                          — ไม่มีการ์ดที่ระบุช่วงวันทำงานในวันนี้
+                          {t('— No cards scheduled for this day')}
                         </span>
                       ) : (
                         <div className="flex flex-wrap gap-1.5">
@@ -450,16 +462,16 @@ export default function MemberProfileModal({
                       {day.items.length > 0 ? (
                         <div>
                           <span className="text-ink font-semibold">
-                            แผน {formatNumber(day.plannedHours)} ชม.
+                            {t('Planned {{hours}}h', { hours: formatNumber(day.plannedHours) })}
                           </span>
                           {day.actualHours > 0 && (
                             <span className="text-mute ml-1.5">
-                              (จริง {formatNumber(day.actualHours)} ชม.)
+                              ({t('Actual {{hours}}h', { hours: formatNumber(day.actualHours) })})
                             </span>
                           )}
                         </div>
                       ) : (
-                        <span className="text-mute">0 ชม.</span>
+                        <span className="text-mute">0h</span>
                       )}
                     </div>
                   </div>
@@ -474,7 +486,10 @@ export default function MemberProfileModal({
               <div className="flex items-center gap-2">
                 <Layers className="w-4 h-4 text-ink shrink-0" />
                 <h3 className="text-body-sm-strong text-ink truncate">
-                  รายการการ์ดทั้งหมดของ {member.name} ({stats.items.length} ใบ)
+                  {t('All Cards Assigned to {{name}} ({{count}})', {
+                    name: member.name,
+                    count: stats.items.length,
+                  })}
                 </h3>
               </div>
             </div>
